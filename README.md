@@ -1,4 +1,4 @@
-# [App name]
+# Archreg (for now)
 
 > Working title — the name is still open (the mockups say *"[Insert name of app]"*).
 
