@@ -51,7 +51,11 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # Lantmäteriet blocks requests from outside Sweden/EU ("Geolocation
+      # Block"), which includes GitHub's runners, so this may fail. The image
+      # then ships the sample plans; live mode on your own server still works.
       - if: env.LM_CLIENT_ID != '' && env.LM_CLIENT_SECRET != ''
+        continue-on-error: true
         run: go run ./cmd/fetch-plans
 
       - uses: docker/setup-qemu-action@v3

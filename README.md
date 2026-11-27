@@ -165,7 +165,7 @@ A GitHub Action (`.github/workflows/docker.yml`) tests the code and pushes a mul
 | `LM_CLIENT_ID` | no | Lantmäteriet consumer key (Geodatakatalog Sökning) |
 | `LM_CLIENT_SECRET` | no | Lantmäteriet consumer secret |
 
-With the `LM_` secrets set, the build fetches Stockholm's real plans and bakes them into the image, so it shows real data even when it runs without keys. The keys themselves never go into the image (it's public on Docker Hub). For all of Sweden, give them to the running container with `--env-file`:
+With the `LM_` secrets set, the build tries to fetch Stockholm's real plans and bake them into the image. Lantmäteriet blocks requests from outside Sweden (*HTTP 403: Geolocation Block*), which usually includes GitHub's runners, so the image then keeps the sample plans and the build carries on. Live mode on a server in Sweden is unaffected. The keys themselves never go into the image (it's public on Docker Hub). For all of Sweden, give them to the running container with `--env-file`:
 
 ```sh
 docker run -d --restart unless-stopped -p 8080:8080 --name archreg <dockerhub-user>/archreg
