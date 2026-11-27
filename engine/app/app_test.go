@@ -20,7 +20,7 @@ func newTestApp(t *testing.T) *App {
 		t.Fatal(err)
 	}
 	a.store = plans.NewStore(func(name string) ([]byte, error) {
-		return os.ReadFile(filepath.Join("../../web/data/plans", name))
+		return os.ReadFile(filepath.Join("testdata/plans", name))
 	})
 	reverseGeocodeFn = func(lon, lat float64) string { return "Valhallavägen 201, Stockholm" }
 	return a

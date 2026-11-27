@@ -4,10 +4,9 @@
 #
 #   docker run -d -p 8080:8080 --name archreg <user>/archreg
 #
-# Real detaljplaner (needs Lantmäteriet credentials), stored in a volume:
-#   docker run --rm -v archreg-plans:/app/web/data/plans --env-file .env \
-#     --entrypoint fetch-plans <user>/archreg -out /app/web/data/plans
-#   docker run -d -p 8080:8080 -v archreg-plans:/app/web/data/plans <user>/archreg
+# Real detaljplaner for all of Sweden, fetched on demand (needs Lantmäteriet
+# credentials in .env); the volume keeps the cache across restarts:
+#   docker run -d -p 8080:8080 --env-file .env -v archreg-cache:/app/cache <user>/archreg
 
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
@@ -20,11 +19,13 @@ RUN GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o web/wasm/app.wasm
  && gzip -9 -k web/wasm/app.wasm
 ARG TARGETOS TARGETARCH TARGETVARIANT
 RUN GOARM="${TARGETVARIANT#v}" CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/serve ./cmd/fetch-plans
+    go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/serve ./cmd/fetch-plans \
+ && mkdir -p /cache/plans
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/ /usr/local/bin/
 COPY --from=build --chown=nonroot:nonroot /src/web /app/web
+COPY --from=build --chown=nonroot:nonroot /cache /app/cache
 WORKDIR /app
 EXPOSE 8080
-ENTRYPOINT ["serve", "-build=false", "-dir", "/app/web", "-addr", ":8080"]
+ENTRYPOINT ["serve", "-build=false", "-dir", "/app/web", "-addr", ":8080", "-cache", "/app/cache/plans"]

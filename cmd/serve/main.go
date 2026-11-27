@@ -3,8 +3,10 @@
 //	go run ./cmd/serve            # http://localhost:8080
 //	go run ./cmd/serve -addr :3000 -build=false
 //
-// The site itself is static: in production, host web/ on any static host
-// (GitHub Pages, Cloudflare Pages). This server is only a convenience.
+// With Lantmäteriet credentials (LM_CLIENT_ID / LM_CLIENT_SECRET, from the
+// environment or .env) it also serves detaljplaner for all of Sweden, fetched
+// from the API on demand and cached under -cache. Without them it serves the
+// static files in web/data/plans, so web/ also works on any static host.
 package main
 
 import (
@@ -16,13 +18,34 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
+
+	"github.com/martin/archreg/engine/ngp"
 )
 
 func main() {
 	addr := flag.String("addr", "localhost:8080", "listen address")
 	dir := flag.String("dir", "web", "directory to serve")
 	build := flag.Bool("build", true, "build web/wasm/app.wasm first")
+	cache := flag.String("cache", "cache/plans", "where plans fetched on demand are cached")
+	maxAge := flag.Duration("max-age", 7*24*time.Hour, "refetch cached plans older than this")
+	useLive := flag.Bool("live", true, "fetch plans from Lantmäteriet on demand when credentials are set")
 	flag.Parse()
+	ngp.LoadDotEnv(".env")
+
+	var lv *live
+	if *useLive && os.Getenv("LM_CLIENT_ID") != "" {
+		c, err := ngp.New(os.Getenv("LM_CLIENT_ID"), os.Getenv("LM_CLIENT_SECRET"), os.Getenv("LM_ENV"))
+		if err == nil {
+			lv, err = newLive(c, *cache, *maxAge, "laga kraft")
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("plans: live from Lantmäteriet, cached in %s", *cache)
+	} else {
+		log.Printf("plans: static files in %s/data/plans (set LM_CLIENT_ID and LM_CLIENT_SECRET for all of Sweden)", *dir)
+	}
 
 	if *build {
 		if err := Build(*dir); err != nil {
@@ -32,6 +55,9 @@ func main() {
 
 	fs := http.FileServer(http.Dir(*dir))
 	http.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if lv != nil && lv.handle(w, r) {
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, ".wasm") {
 			w.Header().Set("Content-Type", "application/wasm")
 			// Serve a pre-compressed copy if there is one (the Docker image has).

@@ -93,6 +93,7 @@ type Property struct {
 // PlanRegulation is one planbestämmelse, normalised from NGP.
 type PlanRegulation struct {
 	ID          string    `json:"id"`
+	Type        string    `json:"type,omitempty"`  // användningsbestämmelse, egenskapsbestämmelse, administrativ bestämmelse
 	Label       string    `json:"label,omitempty"` // beteckning on the plan map, e.g. "e1"
 	Category    string    `json:"category,omitempty"`
 	Subcategory string    `json:"subcategory,omitempty"`

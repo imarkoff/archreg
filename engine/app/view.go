@@ -7,6 +7,7 @@ import (
 	"github.com/martin/archreg/engine/i18n"
 	"html/template"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/martin/archreg/engine/geo"
@@ -248,7 +249,70 @@ func (a *App) selectedResult() *rules.Result {
 // --- template data --------------------------------------------------------
 
 type regRow struct {
-	Label, Plain, Short, Text, Kind string
+	Code, Plain, Short, Text, Kind string
+	Count                          int  // identical regulations merged into this row
+	AtModel                        bool // its area overlaps the placed model
+}
+
+type regGroup struct {
+	Topic   rules.Topic
+	Label   string
+	Rows    []regRow
+	AtModel int
+}
+
+// regGroups sorts a plan's regulations by topic, merges identical ones and
+// puts those that touch the placed model first.
+func (a *App) regGroups(p *rules.Plan) []regGroup {
+	var fp [][2]float64
+	if a.Building != nil && a.Placement != nil {
+		fp = a.Building.PlacedFootprint(*a.Placement)
+	}
+	byTopic := map[rules.Topic]*regGroup{}
+	index := map[string]int{}
+	for _, r := range p.Regulations {
+		t := rules.TopicOf(r)
+		g := byTopic[t]
+		if g == nil {
+			g = &regGroup{Topic: t, Label: t.Label(a.Lang)}
+			byTopic[t] = g
+		}
+		kind, plain := rules.Describe(r, a.Lang)
+		code := ""
+		if n := len([]rune(r.Label)); n > 0 && n <= 6 && r.Label != r.Text {
+			code = r.Label
+		}
+		short := rules.Short(r, a.Lang)
+		if t == rules.TopicUse {
+			short = r.Text
+		}
+		at := rules.Touches(r, fp)
+		key := string(t) + "|" + code + "|" + r.Text + "|" + short
+		if i, ok := index[key]; ok {
+			row := &g.Rows[i]
+			row.Count++
+			if at && !row.AtModel {
+				row.AtModel = true
+				g.AtModel++
+			}
+			continue
+		}
+		index[key] = len(g.Rows)
+		g.Rows = append(g.Rows, regRow{Code: code, Plain: plain, Short: short, Text: r.Text, Kind: kind, Count: 1, AtModel: at})
+		if at {
+			g.AtModel++
+		}
+	}
+	var out []regGroup
+	for _, t := range rules.Topics {
+		g := byTopic[t]
+		if g == nil {
+			continue
+		}
+		sort.SliceStable(g.Rows, func(i, j int) bool { return g.Rows[i].AtModel && !g.Rows[j].AtModel })
+		out = append(out, *g)
+	}
+	return out
 }
 
 type panelData struct {
@@ -259,7 +323,8 @@ type panelData struct {
 	Plans      []*rules.Plan
 	PlanIdx    int
 	Plan       *rules.Plan
-	Regs       []regRow
+	RegGroups  []regGroup
+	Placed     bool // a model is placed, so rows can be marked as touching it
 	ByDate     string
 	B          *ingest.Building
 	Place      *ingest.Placement
@@ -283,10 +348,8 @@ func (a *App) panelData() panelData {
 		Uses: [][2]string{{"house", a.Lang.T("One- or two-family house (en-/tvåbostadshus)")}, {"apartments", a.Lang.T("Apartment building (flerbostadshus)")}, {"nonResidential", a.Lang.T("Non-residential (lokalbyggnad)")}}}
 	if p := a.plan(); p != nil {
 		d.Plan = p
-		for _, r := range p.Regulations {
-			kind, plain := rules.Describe(r, a.Lang)
-			d.Regs = append(d.Regs, regRow{Label: r.Label, Plain: plain, Short: rules.Short(r, a.Lang), Text: r.Text, Kind: kind})
-		}
+		d.RegGroups = a.regGroups(p)
+		d.Placed = a.Building != nil && a.Placement != nil
 		if p.LegallyBinding != "" && p.LegallyBinding < "2011-05-02" {
 			d.ByDate = a.Lang.T("Pre-2011 plan: older height definitions (ÄPBL) apply.")
 		}

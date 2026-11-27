@@ -64,11 +64,31 @@ func isUse(r PlanRegulation) bool {
 	return strings.Contains(c, "användning") || (r.Category == "" && useLabelRe.MatchString(r.Label) && len(r.Text) < 60)
 }
 
+// valueKeyword is the word a regulation's number follows, per kind. Kinds
+// where the number comes first ("minst 4 meter från fastighetsgräns") have none.
+var valueKeyword = map[regKind]string{
+	kindRidgeHeight:    "nockhöjd",
+	kindTotalHeight:    "totalhöjd",
+	kindBuildingHeight: "byggnadshöjd",
+	kindBuildingArea:   "byggnadsarea",
+	kindFloorArea:      "bruttoarea",
+	kindStoreys:        "antal våning",
+}
+
 func regValue(r PlanRegulation) (float64, bool) {
 	if r.Value != nil {
 		return *r.Value, true
 	}
-	m := numberRe.FindString(r.Text)
+	// Free-text regulations can hold several numbers ("maximalt 85
+	// kvadratmeter med nockhöjd om 3,5 meter"), so prefer the first number
+	// after the word that made us classify it.
+	text := r.Text
+	if kw := valueKeyword[classify(r)]; kw != "" {
+		if i := strings.Index(strings.ToLower(text), kw); i >= 0 && numberRe.MatchString(text[i:]) {
+			text = text[i:]
+		}
+	}
+	m := numberRe.FindString(text)
 	if m == "" {
 		return 0, false
 	}
@@ -88,7 +108,7 @@ func isPercent(r PlanRegulation) bool {
 // isAbsoluteHeight: "+24,5 meter över nollplanet" refers to RH 2000, not to ground.
 func isAbsoluteHeight(r PlanRegulation) bool {
 	t := strings.ToLower(r.Text + " " + r.Unit)
-	return strings.Contains(t, "nollplan") || strings.Contains(t, "rh 2000") || strings.Contains(t, "rh2000")
+	return strings.Contains(t, "nollplan") || strings.Contains(t, "höjdsystem") || strings.Contains(t, "rh 2000") || strings.Contains(t, "rh2000")
 }
 
 // pbl2011 is when the current PBL took effect (2 May 2011). Plans adopted

@@ -24,6 +24,8 @@ type Index struct {
 	Sample    bool     `json:"sample"`
 	Cells     []string `json:"cells"`
 	Count     int      `json:"count"`
+	// Live: the server fetches any cell on demand, so Cells isn't a full list.
+	Live bool `json:"live,omitempty"`
 }
 
 // Cell is web/data/plans/<cx>_<cy>.json.
@@ -84,7 +86,7 @@ func (s *Store) cell(key string) ([]*rules.Plan, error) {
 		s.mu.Unlock()
 		return ps, nil
 	}
-	known := s.has[key]
+	known := s.has[key] || (s.index != nil && s.index.Live)
 	s.mu.Unlock()
 	if !known {
 		return nil, nil
@@ -127,6 +129,9 @@ func (s *Store) At(e, n float64) ([]*rules.Plan, error) {
 	return out, nil
 }
 
+// liveMaxCells caps InBox on a live server, where every new cell is an API call.
+const liveMaxCells = 12
+
 // InBox returns plans in cells touching the box (deduplicated). It refuses
 // boxes larger than maxCells cells.
 func (s *Store) InBox(minE, minN, maxE, maxN float64, maxCells int) ([]*rules.Plan, error) {
@@ -137,26 +142,45 @@ func (s *Store) InBox(minE, minN, maxE, maxN float64, maxCells int) ([]*rules.Pl
 	sz := idx.CellSize
 	x0, x1 := int(math.Floor(minE/sz)), int(math.Floor(maxE/sz))
 	y0, y1 := int(math.Floor(minN/sz)), int(math.Floor(maxN/sz))
+	if idx.Live && maxCells > liveMaxCells {
+		maxCells = liveMaxCells
+	}
 	if (x1-x0+1)*(y1-y0+1) > maxCells {
 		return nil, nil
 	}
-	seen := map[string]bool{}
-	var out []*rules.Plan
+	var keys []string
 	for x := x0; x <= x1; x++ {
 		for y := y0; y <= y1; y++ {
-			ps, err := s.cell(fmt.Sprintf("%d_%d", x, y))
-			if err != nil {
-				return out, err
-			}
-			for _, p := range ps {
-				if !seen[p.ID] {
-					seen[p.ID] = true
-					out = append(out, p)
-				}
+			keys = append(keys, fmt.Sprintf("%d_%d", x, y))
+		}
+	}
+	// Fetch in parallel: with a live server each cell may be a slow API call.
+	res := make([][]*rules.Plan, len(keys))
+	errs := make([]error, len(keys))
+	var wg sync.WaitGroup
+	for i, k := range keys {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res[i], errs[i] = s.cell(k)
+		}()
+	}
+	wg.Wait()
+	seen := map[string]bool{}
+	var out []*rules.Plan
+	var firstErr error
+	for i, ps := range res {
+		if errs[i] != nil && firstErr == nil {
+			firstErr = errs[i]
+		}
+		for _, p := range ps {
+			if !seen[p.ID] {
+				seen[p.ID] = true
+				out = append(out, p)
 			}
 		}
 	}
-	return out, nil
+	return out, firstErr
 }
 
 // Rings parses a Polygon/MultiPolygon into polygons of rings.

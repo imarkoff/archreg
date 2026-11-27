@@ -46,13 +46,16 @@
     {{if .PDFOnly}}<p class="note warn small">{{t "Scanned plan only: check it by hand."}}</p>{{end}}
     {{end}}
     {{if .ByDate}}<p class="muted small">{{.ByDate}}</p>{{end}}
-    {{if .Regs}}
-    <ul class="regs">
-      {{range .Regs}}<li class="reg kind-{{if .Kind}}{{.Kind}}{{else}}manual{{end}}">
-        <details><summary>{{if and .Label (ne .Label "prickmark") (ne .Label "korsmark")}}<span class="chip">{{.Label}}</span>{{end}}{{.Short}}</summary>
-        <q class="small">{{.Text}}</q></details>
-      </li>{{end}}
-    </ul>
+    {{range .RegGroups}}
+    <details class="reg-group topic-{{.Topic}}" {{if or (gt .AtModel 0) (eq .Topic "use") (eq .Topic "placement") (eq .Topic "size")}}open{{end}}>
+      <summary><h3>{{.Label}} <span class="muted">{{len .Rows}}</span>{{if and $.Placed (gt .AtModel 0)}} <span class="chip at" title="{{t "Applies where your building is"}}">{{tf "%d at your building" .AtModel}}</span>{{end}}</h3></summary>
+      <ul class="regs">
+        {{range .Rows}}<li class="reg kind-{{if .Kind}}{{.Kind}}{{else}}manual{{end}}{{if .AtModel}} at-model{{end}}">
+          <details><summary>{{if .Code}}<span class="chip">{{.Code}}</span>{{end}}{{.Short}}{{if gt .Count 1}} <span class="muted">×{{.Count}}</span>{{end}}</summary>
+          {{if ne .Short .Text}}<q class="small">{{.Text}}</q>{{end}}</details>
+        </li>{{end}}
+      </ul>
+    </details>
     {{end}}
   {{end}}
   {{if not .B}}<p class="actions"><button class="primary" data-action="import">{{t "Import design"}}</button> <button data-action="sample">{{t "Try sample"}}</button></p>{{end}}

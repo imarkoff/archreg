@@ -121,7 +121,17 @@ Placing the building on the plan:
 - The outline is **green** when it stands clear (inside the plan, off prickmark and korsmark), **red** when it stands on prickmark or breaks a placement rule, and **orange** when that can't be decided.
 - **3D map** tilts the map and shows existing buildings with OpenStreetMap heights, your model in its real position, and the selected plan's height limits as see-through blue volumes (the plan area minus prickmark/korsmark, raised to the limit). A design that's too tall pokes through. OSM buildings under your model are flattened, since the design replaces them. Heights given "över nollplanet" need the ground level (RH 2000) in the Model tab.
 
-**Real detaljplaner:** put your Lantmäteriet credentials in `.env` and fetch:
+**Real detaljplaner, all of Sweden:** put your Lantmäteriet credentials in `.env` and run the server as usual.
+
+**Which Lantmäteriet API you need:** only **Geodatakatalog Sökning v1**. In Lantmäteriet's API portal (see [for developers](https://lantmateriet.se/en/national-geodata-platform/for-developers)), create an application, subscribe it to that one API and use its **production** consumer key and secret (the sandbox keys don't work for it). The app reads the information type `detaljplan`, version `2`, from it.
+
+| API | Needed? | What for |
+|---|---|---|
+| Geodatakatalog Sökning v1 | **Yes** | Plan boundaries and every planbestämmelse (text, category, area) |
+| Geodatakatalog Nedladdning | No | Only the plan documents (PDF map and description). Without it the *Plan ↗* link answers 403 |
+| Anything else (Fastighet, Byggnad, …) | No | — |
+
+Lantmäteriet grants access per API, not per information type, so a Sökning subscription can technically also search other open types in the catalogue (e.g. `byggnad`). There is no detaljplan-only subscription. The app only ever asks for `detaljplan`, and the keys stay on the server.
 
 ```sh
 # .env
@@ -129,6 +139,16 @@ LM_CLIENT_ID=...        # consumer key, Lantmäteriet API portal
 LM_CLIENT_SECRET=...    # consumer secret
 LM_ENV=prod             # or "ver" for Lantmäteriet's test environment
 
+go run ./cmd/serve      # "plans: live from Lantmäteriet, cached in cache/plans"
+```
+
+With credentials, `serve` answers the app's requests for plan cells (`data/plans/<cx>_<cy>.json`, 1 km SWEREF squares) itself: the first time a cell is needed, when you search for or click a place, it queries the API for that square (padded by 200 m), keeps the plans that have gained legal force (*laga kraft*), and caches the result in `cache/plans` for a week (`-max-age`). Later visits are instant, and if the API is down a stale copy is used. The keys stay on the server. Map outlines load at most 12 cells at a time in this mode, so panning far out doesn't fire off hundreds of API calls. `-live=false` turns it off.
+
+Coverage depends on the municipality: NGP holds the digital plans each municipality has delivered (mostly plans adopted since 2022, plus whatever older plans they've converted). Elsewhere the app says there's no digital detaljplan. Some municipalities (e.g. Malmö) leave the numbers out of the regulation text, so a height limit shows up without its value; those are on the plan map.
+
+For a static host without a server, fetch an area into `web/data/plans` instead:
+
+```sh
 go run ./cmd/fetch-plans                                   # Stockholm inner city
 go run ./cmd/fetch-plans -bbox 667000,6575000,680000,6588000 -dump raw.json
 go run ./cmd/fetch-plans -sample                           # back to the sample data
@@ -136,15 +156,23 @@ go run ./cmd/fetch-plans -sample                           # back to the sample 
 
 ### Docker / Raspberry Pi
 
-A GitHub Action (`.github/workflows/docker.yml`) tests the code and pushes a multi-arch image (amd64, arm64, arm/v7) to Docker Hub on every push to `master` and on `v*` tags. Set the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. If `LM_CLIENT_ID` / `LM_CLIENT_SECRET` are set too, real plans are fetched and baked into the image.
+A GitHub Action (`.github/workflows/docker.yml`) tests the code and pushes a multi-arch image (amd64, arm64, arm/v7) to Docker Hub on every push to `master` and on `v*` tags. Repository secrets (*Settings → Secrets and variables → Actions → New repository secret*, or `gh secret set NAME`):
+
+| Secret | Required | Used for |
+|---|---|---|
+| `DOCKERHUB_USERNAME` | yes | Docker Hub user, also the image name prefix |
+| `DOCKERHUB_TOKEN` | yes | Docker Hub access token |
+| `LM_CLIENT_ID` | no | Lantmäteriet consumer key (Geodatakatalog Sökning) |
+| `LM_CLIENT_SECRET` | no | Lantmäteriet consumer secret |
+
+With the `LM_` secrets set, the build fetches Stockholm's real plans and bakes them into the image, so it shows real data even when it runs without keys. The keys themselves never go into the image (it's public on Docker Hub). For all of Sweden, give them to the running container with `--env-file`:
 
 ```sh
 docker run -d --restart unless-stopped -p 8080:8080 --name archreg <dockerhub-user>/archreg
 
-# Or fetch real plans on the Pi into a volume, and serve them:
-docker run --rm -v archreg-plans:/app/web/data/plans --env-file .env \
-  --entrypoint fetch-plans <dockerhub-user>/archreg -out /app/web/data/plans
-docker run -d -p 8080:8080 -v archreg-plans:/app/web/data/plans <dockerhub-user>/archreg
+# Real plans for all of Sweden, fetched on demand; the volume keeps the cache:
+docker run -d --restart unless-stopped -p 8080:8080 --env-file .env \
+  -v archreg-cache:/app/cache --name archreg <dockerhub-user>/archreg
 ```
 
 ---
@@ -262,9 +290,9 @@ How the engine stays honest:
 
 ### Detaljplaner
 - Since 1 January 2022, new detaljplaner must be digital, and municipalities publish them through Lantmäteriet's **Nationella geodataplattformen (NGP)**.
-- A build script fetches the plans for the areas the app supports (starting with **Stockholm**), converts them, and publishes static files.
+- With credentials, the server fetches the plans for any place in Sweden on demand and caches them. Without, a build script fetches a chosen area (by default **Stockholm**), converts it, and publishes static files.
 - Plan regulations are classified from their catalogue wording (Boverket's **planbestämmelsekatalog**), e.g. *"Marken får inte förses med byggnad"* → prickmark, *"Högsta nockhöjd är … meter"* → ridge height. Regulations the municipality wrote as free text become *check manually*.
-- `cmd/fetch-plans` uses the **Geodatakatalog Sökning, detaljplan v2** API (OGC API Features / STAC search, OAuth2 client credentials). Plans and their planbestämmelser are separate features, linked by a `huvudobjekt` link. The parsing follows the published OpenAPI spec but hasn't been run against the live API yet.
+- `cmd/fetch-plans` uses the **Geodatakatalog Sökning, detaljplan v2** API (OGC API Features / STAC search, OAuth2 client credentials). Plans and their planbestämmelser are separate features, linked by a `huvudobjekt` link. The client lives in `engine/ngp`, shared with `cmd/serve`'s on-demand mode; it renews the token when it expires or is revoked (Lantmäteriet revokes the old token whenever the same keys ask for a new one).
 - Plans adopted before the digital requirement are mostly scanned PDFs → shown, not checked.
 - Definitions such as *byggnadshöjd* depend on when the plan was adopted. The engine has to use the definition that was in force at that time.
 
@@ -309,7 +337,7 @@ Any key used by code running in the browser can be read by the user: it shows up
 
 - **No secret keys in the app.** Ever.
 - Keys live only in the **build script** (as GitHub Actions secrets), which fetches data and publishes plain static files.
-- If something must be fetched live with a key (the Lantmäteriet map, an LLM for the chat), it goes through a small proxy that holds the key. That's the only server-side code, and it's optional (not built yet).
+- If something must be fetched live with a key, it goes through the server, which holds the key. `cmd/serve` does this for detaljplaner (see [Run it](#run-it)); the browser only ever sees the plan JSON. It's optional: without credentials the site is fully static.
 - Address search uses [Photon](https://photon.komoot.io) (OpenStreetMap, no key, built for search-as-you-type) for suggestions. Nominatim is the fallback for submitted searches and does the reverse lookup when you click the map; its usage policy forbids autocomplete, so it never gets keystrokes. The search box also takes coordinates: WGS84 (`59.3468, 18.0835`) or SWEREF 99 TM (`674800 6582000`).
 
 ---
@@ -320,7 +348,7 @@ Any key used by code running in the browser can be read by the user: it shows up
 .
 ├── cmd/
 │   ├── wasm/             # The browser app: exposes globalThis.archreg
-│   ├── serve/            # Dev server (builds the WASM first); used in the Docker image
+│   ├── serve/            # Server (builds the WASM first; fetches plans on demand); used in the Docker image
 │   ├── fetch-plans/      # Data pipeline: NGP detaljplaner → web/data/plans (+ -sample)
 │   └── archreg-check/    # CLI for the rules engine
 ├── engine/
@@ -328,6 +356,7 @@ Any key used by code running in the browser can be read by the user: it shows up
 │   ├── ingest/           # Raw IFC/3dm geometry → rooms, windows, doors, heights, footprint
 │   ├── geo/              # SWEREF 99 TM ⇄ WGS84, hulls, polygons
 │   ├── plans/            # Plan data store (1 km grid), lookup by point
+│   ├── ngp/              # Lantmäteriet NGP client (detaljplan search, token handling); server-side only
 │   └── app/              # App state, actions, side panel templates, chat
 ├── rules/                # Hand-written rule definitions (JSON, embedded in the WASM)
 ├── web/                  # index.html, app.js (glue), style.css, data/, wasm/ (built)

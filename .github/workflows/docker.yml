@@ -5,7 +5,11 @@
 #   DOCKERHUB_USERNAME   your Docker Hub user
 #   DOCKERHUB_TOKEN      a Docker Hub access token (Account settings → Personal access tokens)
 #   LM_CLIENT_ID         optional: Lantmäteriet credentials. When set, real
-#   LM_CLIENT_SECRET     detaljplaner are fetched and baked into the image.
+#   LM_CLIENT_SECRET     detaljplaner for Stockholm are fetched at build time and
+#                        baked into the image (used when it runs without keys).
+#                        The keys themselves never go into the image. For all of
+#                        Sweden, give them to the running container instead:
+#                        docker run --env-file .env -v archreg-cache:/app/cache …
 # Repository variable (optional): IMAGE_NAME, default "archreg".
 name: docker
 

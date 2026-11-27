@@ -134,7 +134,15 @@ details.card[open] summary h3::after { content: " ▾"; }
 .chip { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--field); margin-right: 4px; font-weight: 600; }
 .chip.draft { background: var(--warn-bg); font-weight: 500; }
 
-.regs { list-style: none; padding: 0; margin: 8px 0; }
+.reg-group { border-top: 1px solid var(--line); }
+.reg-group > summary { cursor: pointer; list-style: none; padding: 9px 0 5px; }
+.reg-group > summary::-webkit-details-marker { display: none; }
+.reg-group > summary h3 { margin: 0; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.reg-group > summary h3::before { content: "▸"; font-size: 10px; color: var(--muted); transition: transform .15s; }
+.reg-group[open] > summary h3::before { transform: rotate(90deg); }
+.chip.at { background: #2f6fde33; color: inherit; font-weight: 500; }
+.reg.at-model { box-shadow: inset 3px 0 0 #2f6fde; padding-left: 8px; }
+.regs { list-style: none; padding: 0; margin: 0 0 8px; }
 .reg { border-bottom: 1px solid var(--line); }
 .reg summary { cursor: pointer; list-style: none; padding: 7px 0; }
 .reg summary::-webkit-details-marker { display: none; }
