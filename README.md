@@ -1,6 +1,6 @@
-# Archreg (for now)
+# Archreg
 
-> Working title — the name is still open (the mockups say *"[Insert name of app]"*).
+> Working title — the name is still open
 
 A web tool for architecture students to check whether a building design fits the **detaljplan** for its site and the **Swedish building regulations** (Boverket's byggregler). Drop a pin on the map, import a model from Revit, Rhino or SketchUp, and get a list of what passes, what fails, and what has to be checked by hand — with each problem linked to the exact part of the model and the regulation it comes from.
 
