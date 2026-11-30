@@ -90,6 +90,7 @@ type Project struct {
 	ChargingPoints *float64
 	Elevators      *float64 // overrides the model's count
 	BaseElevation  *float64 // ground level, RH 2000
+	PropertyArea   *float64 // fastighetsarea, m²
 }
 
 // New creates the app. base is the page URL; rulesJSON the rule set.
@@ -186,10 +187,16 @@ func (a *App) dropPin(lon, lat float64, addr string) *View {
 	return a.view()
 }
 
-// Viewport loads plan outlines in view (only when zoomed in).
+// Viewport loads plan outlines in view (only when zoomed in, or from zoom 10 in sample mode).
 func (a *App) Viewport(minLon, minLat, maxLon, maxLat, zoom float64) *View {
+	minZoom := 12.0
+	a.mu.Lock()
+	if a.index != nil && a.index.Sample {
+		minZoom = 10.0
+	}
+	a.mu.Unlock()
 	var ps []*rules.Plan
-	if zoom >= 12 {
+	if zoom >= minZoom {
 		e0, n0 := geo.ToSweref(minLon, minLat)
 		e1, n1 := geo.ToSweref(maxLon, maxLat)
 		e2, n2 := geo.ToSweref(minLon, maxLat)
@@ -229,6 +236,7 @@ func (a *App) LoadModel(rawJSON []byte, positions []float32) *View {
 		a.Chat = append(a.Chat, ChatMsg{From: "app", Text: a.Lang.T("The model is georeferenced in SWEREF 99 TM, so I placed it automatically.")})
 	} else if a.Pin != nil {
 		a.Placement = &ingest.Placement{E: a.Pin.E, N: a.Pin.N}
+		a.flyTo = []float64{a.Pin.Lon, a.Pin.Lat, 18}
 	}
 	if a.Project.Use == "" {
 		a.Project.Use = "apartments"
@@ -307,7 +315,16 @@ func (a *App) recheck() {
 	m := b.Model(a.Placement, facts, a.Project.BaseElevation)
 	in := rules.Input{Model: m, Ruleset: a.ruleset.ID, Lang: string(a.Lang)}
 	if p := a.plan(); p != nil {
-		in.Plan = p
+		planCopy := *p
+		if a.Project.PropertyArea != nil && *a.Project.PropertyArea > 0 {
+			var propCopy rules.Property
+			if p.Property != nil {
+				propCopy = *p.Property
+			}
+			propCopy.Area = a.Project.PropertyArea
+			planCopy.Property = &propCopy
+		}
+		in.Plan = &planCopy
 	}
 	out := rules.Check(in, a.ruleset)
 	a.Output = &out
@@ -354,9 +371,12 @@ func (a *App) Action(name, value, id string) *View {
 			a.Placement.RotationDeg = *f()
 		}
 	case "reset-placement":
-		// Back to the pin, unrotated.
-		if a.Pin != nil && a.Building != nil {
-			a.Placement = &ingest.Placement{E: a.Pin.E, N: a.Pin.N}
+		// Back to the pin, unrotated, and re-centre the map on the pin.
+		if a.Pin != nil {
+			a.flyTo = []float64{a.Pin.Lon, a.Pin.Lat, 18}
+			if a.Building != nil {
+				a.Placement = &ingest.Placement{E: a.Pin.E, N: a.Pin.N}
+			}
 		}
 	case "place-at-pin":
 		if a.Pin != nil && a.Building != nil {
@@ -380,6 +400,8 @@ func (a *App) Action(name, value, id string) *View {
 		a.Project.Elevators = f()
 	case "baseElevation":
 		a.Project.BaseElevation = f()
+	case "propertyArea":
+		a.Project.PropertyArea = f()
 	case "room-type":
 		a.roomType[id] = value
 	case "escape":

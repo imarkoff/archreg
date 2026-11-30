@@ -15,18 +15,19 @@ import (
 // issue is one row: the results of one rule (or plan regulation) that
 // share a status.
 type issue struct {
-	Key      string
-	I        int // index of the first result, for selecting
-	Status   rules.Status
-	Title    string
-	Metric   string // "1.1 m · needs ≥ 1.5 m"
-	Count    int    // elements affected; shown as ×N when > 1
-	Tag      string // "Plan" or the regulation, "BFS 2024:12"
-	Selected bool
-	R        rules.Result   // first result: quote, source, draft flag
-	Members  []issueMember  // each element with its own figure
-	List     bool           // show Members as a list (several elements with figures)
-	results  []rules.Result // all results in the row
+	Key       string
+	I         int // index of the first result, for selecting
+	Status    rules.Status
+	Title     string
+	Metric    string // "1.1 m · needs ≥ 1.5 m"
+	Count     int    // elements affected; shown as ×N when > 1
+	Tag       string // "Plan" or the regulation, "BFS 2024:12"
+	Selected  bool
+	AskPrompt string         // pre-filled prompt for the "Ask AI" button on the card
+	R         rules.Result   // first result: quote, source, draft flag
+	Members   []issueMember  // each element with its own figure
+	List      bool           // show Members as a list (several elements with figures)
+	results   []rules.Result // all results in the row
 }
 
 type issueMember struct {
@@ -113,6 +114,7 @@ func (a *App) issues() []issueSection {
 			}
 		}
 		is.List = len(distinct) > 1
+		is.AskPrompt = buildIssuePrompt(is, a.Lang)
 	}
 
 	sections := []issueSection{
@@ -194,10 +196,58 @@ func metricEN(r rules.Result, l i18n.Lang) string {
 // missingHint says where to supply what a check lacks.
 func missingHint(r rules.Result, l i18n.Lang) string {
 	switch {
+	case strings.Contains(r.Message, "RH 2000"),
+		(r.RuleID == "dp.byggnadsarea" || r.RuleID == "dp.bruttoarea") && strings.Contains(r.Message, "fastighet"):
+		return l.T("Add it in Model › Project details")
 	case r.Group == rules.GroupPlan:
 		return l.T("Needs the building's outline or height in the model")
 	case len(r.Elements) == 1 && r.Elements[0] == "building", strings.Contains(r.Message, l.T("Project details")):
 		return l.T("Add it in Model › Project details")
 	}
 	return l.T("Not in the model export")
+}
+
+func issueElements(results []rules.Result) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range results {
+		for _, id := range r.Elements {
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func buildIssuePrompt(is *issue, l i18n.Lang) string {
+	var specific []string
+	for _, id := range issueElements(is.results) {
+		if id != "building" && id != "footprint" {
+			specific = append(specific, id)
+		}
+	}
+	ruleRef := is.R.RuleID
+	if is.R.RegulationID != "" {
+		ruleRef += "/" + is.R.RegulationID
+	}
+	ref := ruleRef
+	if len(specific) > 0 {
+		if len(specific) > 6 {
+			specific = append(specific[:6], fmt.Sprintf("+%d", len(specific)-6))
+		}
+		ref = strings.Join(specific, ", ") + " (" + ruleRef + ")"
+	}
+	switch is.Status {
+	case rules.Fail:
+		return l.F("Why does \"%s\" (%s) fail and how can I fix it?", is.Title, ref)
+	case rules.Missing:
+		return l.F("What is missing for \"%s\" (%s) and where do I enter it?", is.Title, ref)
+	case rules.Manual:
+		return l.F("What should I check by hand for \"%s\" (%s)?", is.Title, ref)
+	default:
+		return l.F("Why does \"%s\" (%s) pass?", is.Title, ref)
+	}
 }

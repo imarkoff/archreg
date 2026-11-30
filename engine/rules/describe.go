@@ -2,9 +2,79 @@ package rules
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/martin/archreg/engine/i18n"
 )
+
+var useTranslations = map[string]string{
+	"bostäder":                   "Residential",
+	"bostäder och kontor":        "Residential and offices",
+	"bostäder och centrum":       "Residential and town centre",
+	"bostäder och handel":        "Residential and retail",
+	"bostäder, friliggande hus":  "Residential, detached houses",
+	"bostäder, parhus":           "Residential, semi-detached houses",
+	"bostäder, radhus":           "Residential, terraced houses",
+	"kontor":                     "Offices",
+	"centrum":                    "Town centre",
+	"handel":                     "Retail",
+	"skola":                      "School",
+	"förskola":                   "Preschool",
+	"vård":                       "Healthcare",
+	"industri":                   "Industry",
+	"verksamheter":               "Business and light industry",
+	"hotell":                     "Hotel",
+	"kultur":                     "Culture",
+	"idrott":                     "Sports",
+	"parkering":                  "Parking",
+	"allmän plats":               "Public space",
+	"park":                       "Park",
+	"gata":                       "Street",
+	"natur":                      "Nature",
+	"torg":                       "Public square",
+	"besöksanläggning":           "Visitor facility",
+	"tekniska anläggningar":      "Technical facilities",
+	"drivmedel":                  "Fuel station",
+	"samlingssal":                "Assembly hall",
+	"tillfällig vistelse":        "Temporary accommodation",
+	"friliggande hus":            "detached houses",
+	"kvartersmark":               "Development land",
+}
+
+// TranslateUse translates common Swedish land-use terms into English when l is
+// EN, preserving the original Swedish text in SV mode or if unknown.
+func TranslateUse(text string, l i18n.Lang) string {
+	if l == i18n.SV || text == "" {
+		return text
+	}
+	trimmed := strings.TrimSpace(text)
+	if en, ok := useTranslations[strings.ToLower(trimmed)]; ok {
+		return en
+	}
+	// Handle compound phrases separated by "," or " och "
+	parts := strings.Split(trimmed, ",")
+	changed := false
+	for i, part := range parts {
+		subParts := strings.Split(part, " och ")
+		for j, sp := range subParts {
+			k := strings.ToLower(strings.TrimSpace(sp))
+			if en, ok := useTranslations[k]; ok {
+				if i > 0 || j > 0 {
+					en = strings.ToLower(en[:1]) + en[1:]
+				}
+				subParts[j] = en
+				changed = true
+			} else {
+				subParts[j] = strings.TrimSpace(sp)
+			}
+		}
+		parts[i] = strings.Join(subParts, " and ")
+	}
+	if changed {
+		return strings.Join(parts, ", ")
+	}
+	return text
+}
 
 // Describe returns the regulation's kind ("prickmark", "nockhojd", ... or "")
 // and a short plain-language English explanation for the UI.
@@ -50,7 +120,7 @@ func Describe(r PlanRegulation, l i18n.Lang) (kind, plain string) {
 		plain = l.T("Minimum distance to the property boundary") + num("m") + "."
 	default:
 		if isUse(r) {
-			plain = l.F("Allowed use: %s.", r.Text)
+			plain = l.F("Allowed use: %s.", TranslateUse(r.Text, l))
 		} else {
 			plain = l.T("Needs to be read and judged by hand.")
 		}
@@ -101,7 +171,7 @@ func short(r PlanRegulation, l i18n.Lang) string {
 		return l.T("To boundary") + val("≥", "m")
 	}
 	if isUse(r) {
-		return l.F("Use: %s", r.Text)
+		return l.F("Use: %s", TranslateUse(r.Text, l))
 	}
 	t := []rune(r.Text)
 	if len(t) > 48 {

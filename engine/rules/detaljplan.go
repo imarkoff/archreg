@@ -230,7 +230,12 @@ func (c *planContext) checkRegulation(reg PlanRegulation) Result {
 
 	if kind == kindUnknown {
 		if isUse(reg) {
-			return c.result("dp.use", title, reg, Manual, trf("The land is for: %s. Check that what you're designing is that kind of building.", reg.Text))
+			useText := TranslateUse(reg.Text, lang)
+			useTitle := useText
+			if reg.Label != "" {
+				useTitle = reg.Label + ": " + useText
+			}
+			return c.result("dp.use", useTitle, reg, Manual, trf("The land is for: %s. Check that what you're designing is that kind of building.", useText))
 		}
 		return c.result(id, title, reg, Manual, tr("This regulation can't be checked from a model. Read it and judge whether the design meets it."))
 	}

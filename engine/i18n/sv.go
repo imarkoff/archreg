@@ -240,6 +240,8 @@ var sv = map[string]string{
 	"%d in model":                         "%d i modellen",
 	"Height above sea level, RH 2000. Needed for plan heights given över nollplanet.": "Höjd över havet, RH 2000. Behövs för planhöjder som anges över nollplanet.",
 	"Ground level (m a.s.l.)":           "Marknivå (m ö.h.)",
+	"Total area of the property (fastighet) in m². Needed for percentage-based footprint limits.": "Fastighetens totala area i m². Behövs för procentbaserade gränser för byggnadsarea.",
+	"Property area (m²)":                "Fastighetsarea (m²)",
 	"Layers":                            "Lager",
 	"(guess)":                           "(gissa)",
 	"building part":                     "byggnadsdel",
@@ -269,6 +271,12 @@ var sv = map[string]string{
 	"Learning tool, not an official review.":   "Ett läroverktyg, ingen officiell granskning.",
 	"draft":                                    "utkast",
 	"Regulation text":                          "Föreskriftstext",
+	"Ask AI":                                   "Fråga AI",
+	"Ask AI about this issue":                  "Fråga AI om detta",
+	"Why does \"%s\" (%s) fail and how can I fix it?":        "Varför underkänns ”%s” (%s) och hur kan jag åtgärda det?",
+	"What is missing for \"%s\" (%s) and where do I enter it?": "Vad saknas för ”%s” (%s) och var anger jag det?",
+	"What should I check by hand for \"%s\" (%s)?":            "Vad behöver jag kontrollera för hand för ”%s” (%s)?",
+	"Why does \"%s\" (%s) pass?":                              "Varför är ”%s” (%s) godkänt?",
 
 	// room types (values stay English; shown translated)
 	"living":      "vardagsrum",

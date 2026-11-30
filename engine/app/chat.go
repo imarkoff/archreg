@@ -85,6 +85,8 @@ type aiIssue struct {
 	Group    string   `json:"group"`
 	Status   string   `json:"status"`
 	Title    string   `json:"title"`
+	Count    int      `json:"count,omitempty"`
+	Metric   string   `json:"metric,omitempty"`
 	Message  string   `json:"message"`
 	Elements []string `json:"elements,omitempty"`
 	Source   string   `json:"source,omitempty"`
@@ -289,30 +291,42 @@ func (a *App) buildAIContext() *aiContext {
 		ctx.Building = ab
 	}
 	if a.Output != nil {
-		ar := &aiResults{Summary: a.Output.Summary}
+		sections := a.issues()
+		summary := map[rules.Status]int{
+			rules.Pass:    0,
+			rules.Fail:    0,
+			rules.Manual:  0,
+			rules.Missing: 0,
+		}
+		ar := &aiResults{Summary: summary}
 		if sel := a.selectedResult(); sel != nil {
 			ar.SelectedIssue = sel.RuleID
 		}
-		for _, r := range a.Output.Results {
-			if r.Status == rules.Pass {
+		for _, sec := range sections {
+			summary[sec.Status] = len(sec.Issues)
+			if sec.Status == rules.Pass {
 				continue
 			}
-			if len(ar.Issues) >= 50 {
-				break
+			for _, is := range sec.Issues {
+				if len(ar.Issues) >= 50 {
+					break
+				}
+				msg := ""
+				if len(is.Members) > 0 {
+					msg = is.Members[0].Message
+				}
+				ar.Issues = append(ar.Issues, aiIssue{
+					RuleID:   is.R.RuleID,
+					Group:    string(is.R.Group),
+					Status:   string(is.Status),
+					Title:    is.Title,
+					Count:    is.Count,
+					Metric:   is.Metric,
+					Message:  msg,
+					Elements: issueElements(is.results),
+					Source:   strings.TrimSpace(is.R.Source.Title + sect(is.R.Source.Section)),
+				})
 			}
-			title := r.Short
-			if title == "" {
-				title = r.Title
-			}
-			ar.Issues = append(ar.Issues, aiIssue{
-				RuleID:   r.RuleID,
-				Group:    string(r.Group),
-				Status:   string(r.Status),
-				Title:    title,
-				Message:  r.Message,
-				Elements: r.Elements,
-				Source:   strings.TrimSpace(r.Source.Title + sect(r.Source.Section)),
-			})
 		}
 		ctx.Results = ar
 	}
@@ -364,18 +378,39 @@ func (a *App) answer(q string) string {
 		}
 	}
 
-	why := strings.Contains(ql, "why") || strings.Contains(ql, "varför") || strings.Contains(ql, "fail") || strings.Contains(ql, "wrong") || strings.Contains(ql, "fel") || strings.Contains(ql, "underkän")
+	why := strings.Contains(ql, "why") || strings.Contains(ql, "varför") || strings.Contains(ql, "fail") || strings.Contains(ql, "wrong") || strings.Contains(ql, "fel") || strings.Contains(ql, "underkän") || strings.Contains(ql, "missing") || strings.Contains(ql, "saknas") || strings.Contains(ql, "check by hand") || strings.Contains(ql, "kontrollera") || strings.Contains(ql, "fix") || strings.Contains(ql, "åtgärda")
 	if why && a.Output != nil {
-		// Look for a result mentioning a word from the question.
+		sections := a.issues()
+		// Look for a result matching a rule ID, element ID, or word from the question.
 		var hits []rules.Result
 		seen := map[string]bool{} // one answer per Issues row, not per window
 		for _, r := range a.Output.Results {
-			if r.Status != rules.Fail && r.Status != rules.Missing || seen[issueKey(r)] {
+			if seen[issueKey(r)] {
 				continue
 			}
-			text := strings.ToLower(r.Title + " " + r.Message)
+			if r.RuleID != "" && strings.Contains(ql, strings.ToLower(r.RuleID)) {
+				hits = append(hits, r)
+				seen[issueKey(r)] = true
+				continue
+			}
+			elemHit := false
+			for _, id := range r.Elements {
+				if id != "" && id != "building" && id != "footprint" && regexp.MustCompile(`(?i)(^|\W)`+regexp.QuoteMeta(id)+`($|\W)`).MatchString(q) {
+					elemHit = true
+					break
+				}
+			}
+			if elemHit {
+				hits = append(hits, r)
+				seen[issueKey(r)] = true
+				continue
+			}
+			if r.Status != rules.Fail && r.Status != rules.Missing {
+				continue
+			}
+			text := strings.ToLower(r.Title + " " + r.Short + " " + r.Message)
 			for _, w := range strings.Fields(ql) {
-				w = strings.Trim(w, "?.,!\"")
+				w = strings.Trim(w, "?.,!\"()")
 				if len(w) >= 4 && !stopWords[w] && strings.Contains(text, strings.TrimSuffix(w, "s")) {
 					hits = append(hits, r)
 					seen[issueKey(r)] = true
@@ -408,9 +443,10 @@ func (a *App) answer(q string) string {
 			return b.String()
 		}
 		fails := 0
-		for _, r := range a.Output.Results {
-			if r.Status == rules.Fail {
-				fails++
+		for _, sec := range sections {
+			if sec.Status == rules.Fail {
+				fails = len(sec.Issues)
+				break
 			}
 		}
 		if fails == 0 {
@@ -445,8 +481,11 @@ func (a *App) answer(q string) string {
 		if a.Output == nil {
 			return a.Lang.T("Import a model first, then I can tell you how it does.")
 		}
-		s := a.Output.Summary
-		return a.Lang.F("%d fail, %d need checking by hand, %d lack data, %d pass. The app never shows a pass it can't back up.", s[rules.Fail], s[rules.Manual], s[rules.Missing], s[rules.Pass])
+		counts := map[rules.Status]int{}
+		for _, sec := range a.issues() {
+			counts[sec.Status] = len(sec.Issues)
+		}
+		return a.Lang.F("%d fail, %d need checking by hand, %d lack data, %d pass. The app never shows a pass it can't back up.", counts[rules.Fail], counts[rules.Manual], counts[rules.Missing], counts[rules.Pass])
 	}
 
 	return a.Lang.T("I can explain plan regulations (“what does e1 mean?”, “what is prickmark?”), why something fails (“why does the bathroom fail?”), height limits, and the main building rules (escape windows, daylight, lifts, bike parking). I'm rule-based, not an AI, so I only know what's in the app.")

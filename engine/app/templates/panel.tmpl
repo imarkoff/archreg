@@ -88,7 +88,7 @@
     {{end}}
   </div>
 
-  <details class="card" {{if .NeedsInfo}}open{{end}}><summary><h3>{{t "Project details"}}{{if .NeedsInfo}} <span class="chip draft">{{t "needed"}}</span>{{end}}</h3></summary>
+  <details class="card" id="project-details" {{if .ProjectOpen}}open{{end}}><summary><h3>{{t "Project details"}}{{if .NeedsInfo}} <span class="chip draft">{{t "needed"}}</span>{{end}}</h3></summary>
     <label class="field">{{t "Building type"}}
       <select data-action="use">{{range .Uses}}<option value="{{index . 0}}" {{if eq (index . 0) $.P.Use}}selected{{end}}>{{index . 1}}</option>{{end}}</select>
     </label>
@@ -99,6 +99,7 @@
       <label class="field">{{t "EV chargers"}}<input inputmode="decimal" data-action="chargingPoints" value="{{num .P.ChargingPoints}}"></label>
       <label class="field">{{t "Lifts"}}<input inputmode="decimal" data-action="elevators" placeholder="{{tf "%d in model" .B.Elevators}}" value="{{num .P.Elevators}}"></label>
       <label class="field" title="{{t "Height above sea level, RH 2000. Needed for plan heights given över nollplanet."}}">{{t "Ground level (m a.s.l.)"}}<input inputmode="decimal" data-action="baseElevation" value="{{num .P.BaseElevation}}"></label>
+      <label class="field" title="{{t "Total area of the property (fastighet) in m². Needed for percentage-based footprint limits."}}">{{t "Property area (m²)"}}<input inputmode="decimal" data-action="propertyArea" value="{{num .P.PropertyArea}}"></label>
     </div>
   </details>
 
@@ -177,11 +178,14 @@
 
 {{define "issue"}}
 <li class="issue st-{{.Status}}{{if .Selected}} open{{end}}">
-  <button class="row" data-action="select" data-value="{{.I}}" aria-expanded="{{.Selected}}">
-    <span class="t">{{.Title}}{{if gt .Count 1}} <span class="muted">×{{.Count}}</span>{{end}}{{if .R.Draft}} <span class="chip draft">{{t "draft"}}</span>{{end}}</span>
-    {{if .Metric}}<span class="m">{{.Metric}}</span>{{end}}
-    <span class="tag">{{.Tag}}</span>
-  </button>
+  <div class="issue-head">
+    <button type="button" class="row" data-action="select" data-value="{{.I}}" aria-expanded="{{.Selected}}">
+      <span class="t">{{.Title}}{{if gt .Count 1}} <span class="muted">×{{.Count}}</span>{{end}}{{if .R.Draft}} <span class="chip draft">{{t "draft"}}</span>{{end}}</span>
+      {{if .Metric}}<span class="m">{{.Metric}}</span>{{end}}
+      <span class="tag">{{.Tag}}</span>
+    </button>
+    <button type="button" class="ask-issue" data-ask-prompt="{{.AskPrompt}}" title="{{t "Ask AI about this issue"}}" aria-label="{{t "Ask AI about this issue"}}">{{t "Ask AI"}}</button>
+  </div>
   {{if .Selected}}
   <div class="detail">
     <p class="why">{{(index .Members 0).Message}}</p>

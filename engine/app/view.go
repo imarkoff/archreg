@@ -101,7 +101,7 @@ func (a *App) view() *View {
 		}
 		seen[p.ID] = true
 		pf = append(pf, map[string]any{"type": "Feature", "geometry": plans.ToWGS84(p.Boundary),
-			"properties": map[string]any{"id": p.ID, "selected": sel != nil && p.ID == sel.ID, "pdfOnly": p.PDFOnly}})
+			"properties": map[string]any{"id": p.ID, "name": p.Name, "selected": sel != nil && p.ID == sel.ID, "pdfOnly": p.PDFOnly}})
 	}
 	v.Map.Plans = fc(pf)
 	var rf []map[string]any
@@ -284,7 +284,7 @@ func (a *App) regGroups(p *rules.Plan) []regGroup {
 		}
 		short := rules.Short(r, a.Lang)
 		if t == rules.TopicUse {
-			short = r.Text
+			short = rules.TranslateUse(r.Text, a.Lang)
 		}
 		at := rules.Touches(r, fp)
 		key := string(t) + "|" + code + "|" + r.Text + "|" + short
@@ -332,10 +332,11 @@ type panelData struct {
 	FootArea   float64
 	P          Project
 	Out        *rules.Output
-	Sections   []issueSection
-	FailCount  int // rows (not results) that must be fixed
-	NeedsInfo  bool
-	Counts     map[rules.Status]int
+	Sections    []issueSection
+	FailCount   int // rows (not results) that must be fixed
+	NeedsInfo   bool
+	ProjectOpen bool
+	Counts      map[rules.Status]int
 	RoomTypes  []string
 	LayerKinds map[string]string
 	Uses       [][2]string
@@ -369,13 +370,14 @@ func (a *App) panelData() panelData {
 				d.FailCount = len(sec.Issues)
 			case rules.Missing:
 				for _, is := range sec.Issues {
-					if strings.HasPrefix(is.R.RuleID, "bfs") {
+					if strings.HasPrefix(is.R.RuleID, "bfs") || missingHint(is.R, a.Lang) == a.Lang.T("Add it in Model › Project details") {
 						d.NeedsInfo = true
 					}
 				}
 			}
 		}
 	}
+	d.ProjectOpen = d.NeedsInfo || a.Project.Apartments == nil || a.Project.BikeParking == nil || a.Project.CarParking == nil || a.Project.ChargingPoints == nil || a.Project.Elevators == nil || a.Project.BaseElevation == nil || a.Project.PropertyArea == nil
 	return d
 }
 
