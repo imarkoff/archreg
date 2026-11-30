@@ -46,21 +46,25 @@
     {{if .PDFOnly}}<p class="note warn small">{{t "Scanned plan only: check it by hand."}}</p>{{end}}
     {{end}}
     {{if .ByDate}}<p class="muted small">{{.ByDate}}</p>{{end}}
+    {{$pid := ""}}{{with .Plan}}{{$pid = .ID}}{{end}}
     {{range .RegGroups}}
-    <details class="reg-group topic-{{.Topic}}" {{if or (gt .AtModel 0) (eq .Topic "use") (eq .Topic "placement") (eq .Topic "size")}}open{{end}}>
+    <details class="reg-group topic-{{.Topic}}" data-keep="{{$pid}}|{{.Topic}}" {{if and $.Placed (gt .AtModel 0)}}open{{end}}>
       <summary><h3>{{.Label}} <span class="muted">{{len .Rows}}</span>{{if and $.Placed (gt .AtModel 0)}} <span class="chip at" title="{{t "Applies where your building is"}}">{{tf "%d at your building" .AtModel}}</span>{{end}}</h3></summary>
-      <ul class="regs">
-        {{range .Rows}}<li class="reg kind-{{if .Kind}}{{.Kind}}{{else}}manual{{end}}{{if .AtModel}} at-model{{end}}">
-          <details><summary>{{if .Code}}<span class="chip">{{.Code}}</span>{{end}}{{.Short}}{{if gt .Count 1}} <span class="muted">×{{.Count}}</span>{{end}}</summary>
-          {{if ne .Short .Text}}<q class="small">{{.Text}}</q>{{end}}</details>
-        </li>{{end}}
-      </ul>
+      <ul class="regs">{{range .Head}}{{template "reg" .}}{{end}}</ul>
+      {{if .Rest}}<details class="more" data-keep="{{$pid}}|{{.Topic}}|more"><summary>{{tf "Show %d more" (len .Rest)}}</summary>
+      <ul class="regs">{{range .Rest}}{{template "reg" .}}{{end}}</ul></details>{{end}}
     </details>
     {{end}}
   {{end}}
   {{if not .B}}<p class="actions"><button class="primary" data-action="import">{{t "Import design"}}</button> <button data-action="sample">{{t "Try sample"}}</button></p>{{end}}
 {{end}}
 {{end}}
+
+{{define "reg"}}<li class="reg kind-{{if .Kind}}{{.Kind}}{{else}}manual{{end}}{{if .AtModel}} at-model{{end}}">
+  <details><summary>{{if .Code}}<span class="chip">{{.Code}}</span>{{end}}<span class="s">{{.Short}}</span>{{if gt .Count 1}}<span class="muted n">×{{.Count}}</span>{{end}}</summary>
+  {{if and .Plain (ne .Plain .Short)}}<p class="small plain">{{.Plain}}</p>{{end}}
+  {{if ne .Short .Text}}<q class="small">{{.Text}}</q>{{end}}</details>
+</li>{{end}}
 
 {{define "model"}}
 {{if not .B}}

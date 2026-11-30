@@ -14,6 +14,7 @@ var sv = map[string]string{
 	"Other":                          "Övrigt",
 	"Applies where your building is": "Gäller där din byggnad står",
 	"%d at your building":            "%d vid din byggnad",
+	"Show %d more":                   "Visa %d till",
 	// --- detaljplan checks
 	"Plan only available as a scanned document": "Planen finns bara som skannat dokument",
 	"This detaljplan isn't digital, so it can't be checked automatically. Read the plan document and check it by hand.": "Detaljplanen är inte digital och kan inte kontrolleras automatiskt. Läs plandokumentet och kontrollera för hand.",
@@ -239,7 +240,7 @@ var sv = map[string]string{
 	"Lifts":                               "Hissar",
 	"%d in model":                         "%d i modellen",
 	"Height above sea level, RH 2000. Needed for plan heights given över nollplanet.": "Höjd över havet, RH 2000. Behövs för planhöjder som anges över nollplanet.",
-	"Ground level (m a.s.l.)":           "Marknivå (m ö.h.)",
+	"Ground level (m a.s.l.)": "Marknivå (m ö.h.)",
 	"Total area of the property (fastighet) in m². Needed for percentage-based footprint limits.": "Fastighetens totala area i m². Behövs för procentbaserade gränser för byggnadsarea.",
 	"Property area (m²)":                "Fastighetsarea (m²)",
 	"Layers":                            "Lager",
@@ -273,10 +274,10 @@ var sv = map[string]string{
 	"Regulation text":                          "Föreskriftstext",
 	"Ask AI":                                   "Fråga AI",
 	"Ask AI about this issue":                  "Fråga AI om detta",
-	"Why does \"%s\" (%s) fail and how can I fix it?":        "Varför underkänns ”%s” (%s) och hur kan jag åtgärda det?",
+	"Why does \"%s\" (%s) fail and how can I fix it?":          "Varför underkänns ”%s” (%s) och hur kan jag åtgärda det?",
 	"What is missing for \"%s\" (%s) and where do I enter it?": "Vad saknas för ”%s” (%s) och var anger jag det?",
-	"What should I check by hand for \"%s\" (%s)?":            "Vad behöver jag kontrollera för hand för ”%s” (%s)?",
-	"Why does \"%s\" (%s) pass?":                              "Varför är ”%s” (%s) godkänt?",
+	"What should I check by hand for \"%s\" (%s)?":             "Vad behöver jag kontrollera för hand för ”%s” (%s)?",
+	"Why does \"%s\" (%s) pass?":                               "Varför är ”%s” (%s) godkänt?",
 
 	// room types (values stay English; shown translated)
 	"living":      "vardagsrum",

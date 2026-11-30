@@ -532,6 +532,7 @@ for (const b of document.querySelectorAll(".seg button")) b.addEventListener("cl
 // ---------------------------------------------------------- apply view ----
 let lastTab = "";
 const userDetailsState = new Map();
+const keptDetails = new Map(); // site-tab groups the user opened or closed, by plan and topic
 async function apply(v) {
   // Keep the pane's scroll position and explicit <details> toggles across re-renders of the same tab.
   const old = $("#panel .pane"); const scroll = old && v.tab === lastTab ? old.scrollTop : 0;
@@ -543,6 +544,9 @@ async function apply(v) {
         const key = d.id || d.querySelector("summary h3")?.textContent?.trim();
         if (key && userDetailsState.has(key)) d.open = userDetailsState.get(key);
       }
+    }
+    for (const d of pane.querySelectorAll("details[data-keep]")) {
+      if (keptDetails.has(d.dataset.keep)) d.open = keptDetails.get(d.dataset.keep);
     }
     pane.scrollTop = scroll;
   }
@@ -586,6 +590,10 @@ $("#panel").addEventListener("toggle", (e) => {
   }
 }, true);
 $("#panel").addEventListener("click", (e) => {
+  // Remember a site-tab group the user opens or closes (clicks only: rendering
+  // an open <details> fires "toggle" too). Enter/Space on a summary is a click.
+  const sum = e.target.closest("summary");
+  if (sum && sum.parentElement.dataset.keep) keptDetails.set(sum.parentElement.dataset.keep, !sum.parentElement.open);
   const askBtn = e.target.closest("button[data-ask-prompt]");
   if (askBtn) {
     askQuestion(askBtn.dataset.askPrompt);

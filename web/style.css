@@ -150,9 +150,19 @@ details.card[open] summary h3::after { content: " ▾"; }
 .reg.at-model { box-shadow: inset 3px 0 0 #2f6fde; padding-left: 8px; }
 .regs { list-style: none; padding: 0; margin: 0 0 8px; }
 .reg { border-bottom: 1px solid var(--line); }
-.reg summary { cursor: pointer; list-style: none; padding: 7px 0; }
+.reg summary { cursor: pointer; list-style: none; padding: 7px 0; display: flex; align-items: baseline; gap: 6px; }
 .reg summary::-webkit-details-marker { display: none; }
+.reg summary .chip, .reg summary .n { flex: none; }
+.reg summary .s { flex: 1; min-width: 0; }
+/* One line per regulation until it's opened. */
+.reg details:not([open]) summary .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reg details[open] summary { font-weight: 600; }
+.reg .plain { margin: 0 0 6px; }
 .reg q { display: block; padding: 0 0 8px; color: var(--muted); quotes: "“" "”"; }
+.reg-group details.more > summary { cursor: pointer; list-style: none; color: var(--muted); font-size: 12px; padding: 2px 0 10px; }
+.reg-group details.more > summary::-webkit-details-marker { display: none; }
+.reg-group details.more > summary:hover { color: inherit; text-decoration: underline; }
+.reg-group details.more[open] > summary { display: none; }
 .reg.kind-prickmark summary::before, .reg.kind-korsmark summary::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; }
 .reg.kind-prickmark summary::before { background: #c6282855; border: 1px solid #c62828; }
 .reg.kind-korsmark summary::before { background: #ef8f0055; border: 1px solid #ef8f00; }

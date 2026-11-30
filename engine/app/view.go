@@ -259,7 +259,13 @@ type regGroup struct {
 	Label   string
 	Rows    []regRow
 	AtModel int
+	// Head is shown when the group opens, Rest behind "Show N more": the rows
+	// at the building if there are any, otherwise the first few.
+	Head, Rest []regRow
 }
+
+// regHead is how many rows a group without rows at the building shows first.
+const regHead = 4
 
 // regGroups sorts a plan's regulations by topic, merges identical ones and
 // puts those that touch the placed model first.
@@ -285,6 +291,7 @@ func (a *App) regGroups(p *rules.Plan) []regGroup {
 		short := rules.Short(r, a.Lang)
 		if t == rules.TopicUse {
 			short = rules.TranslateUse(r.Text, a.Lang)
+			plain = "" // "Allowed use: …" would only repeat the row
 		}
 		at := rules.Touches(r, fp)
 		key := string(t) + "|" + code + "|" + r.Text + "|" + short
@@ -310,37 +317,45 @@ func (a *App) regGroups(p *rules.Plan) []regGroup {
 			continue
 		}
 		sort.SliceStable(g.Rows, func(i, j int) bool { return g.Rows[i].AtModel && !g.Rows[j].AtModel })
+		n := regHead
+		if g.AtModel > 0 {
+			n = g.AtModel
+		}
+		if len(g.Rows)-n <= 2 { // "Show 1 more" isn't worth a click
+			n = len(g.Rows)
+		}
+		g.Head, g.Rest = g.Rows[:n], g.Rows[n:]
 		out = append(out, *g)
 	}
 	return out
 }
 
 type panelData struct {
-	Tab        string
-	Index      *plans.Index
-	IdxErr     error
-	Pin        *Pin
-	Plans      []*rules.Plan
-	PlanIdx    int
-	Plan       *rules.Plan
-	RegGroups  []regGroup
-	Placed     bool // a model is placed, so rows can be marked as touching it
-	ByDate     string
-	B          *ingest.Building
-	Place      *ingest.Placement
-	PlaceSW    string
-	FootArea   float64
-	P          Project
-	Out        *rules.Output
+	Tab         string
+	Index       *plans.Index
+	IdxErr      error
+	Pin         *Pin
+	Plans       []*rules.Plan
+	PlanIdx     int
+	Plan        *rules.Plan
+	RegGroups   []regGroup
+	Placed      bool // a model is placed, so rows can be marked as touching it
+	ByDate      string
+	B           *ingest.Building
+	Place       *ingest.Placement
+	PlaceSW     string
+	FootArea    float64
+	P           Project
+	Out         *rules.Output
 	Sections    []issueSection
 	FailCount   int // rows (not results) that must be fixed
 	NeedsInfo   bool
 	ProjectOpen bool
 	Counts      map[rules.Status]int
-	RoomTypes  []string
-	LayerKinds map[string]string
-	Uses       [][2]string
-	Busy       string
+	RoomTypes   []string
+	LayerKinds  map[string]string
+	Uses        [][2]string
+	Busy        string
 }
 
 func (a *App) panelData() panelData {
