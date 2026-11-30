@@ -411,6 +411,7 @@ func newTemplates(l i18n.Lang) *template.Template {
 		"isTrue": func(v any) bool { b, _ := v.(bool); return b },
 		"eq2":    func(a, b string) bool { return a == b },
 		"count":  func(m map[rules.Status]int, s string) int { return m[rules.Status(s)] },
+		"md":     renderMarkdown,
 	}).ParseFS(tmplFS, "templates/*.tmpl"))
 }
 

@@ -31,6 +31,7 @@ type Pin struct {
 type ChatMsg struct {
 	From string // "user" or "app"
 	Text string
+	AI   bool
 }
 
 // App holds all state.
@@ -69,7 +70,8 @@ type App struct {
 	Output   *rules.Output
 	Selected int
 
-	Chat []ChatMsg
+	Chat      []ChatMsg
+	aiEnabled bool
 
 	// One-shot instructions for the JS side.
 	flyTo    []float64
@@ -119,12 +121,26 @@ func (a *App) get(rel string) ([]byte, error) {
 	return httpGet(u.String())
 }
 
-// Init loads the plan index.
+// apiURL resolves a path relative to the page base URL.
+func (a *App) apiURL(rel string) string {
+	if a.base == nil {
+		return rel
+	}
+	u, err := a.base.Parse(rel)
+	if err != nil {
+		return rel
+	}
+	return u.String()
+}
+
+// Init loads the plan index and checks whether server-side AI is enabled.
 func (a *App) Init() *View {
 	idx, err := a.store.Index()
+	aiEnabled := aiStatusFn(a.apiURL("api/ai/status"))
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.index, a.idxErr = idx, err
+	a.aiEnabled = aiEnabled
 	return a.view()
 }
 
@@ -210,7 +226,7 @@ func (a *App) LoadModel(rawJSON []byte, positions []float32) *View {
 		a.Placement = &p
 		lon, lat := geo.ToWGS84(p.E, p.N)
 		a.flyTo = []float64{lon, lat, 18}
-		a.Chat = append(a.Chat, ChatMsg{"app", a.Lang.T("The model is georeferenced in SWEREF 99 TM, so I placed it automatically.")})
+		a.Chat = append(a.Chat, ChatMsg{From: "app", Text: a.Lang.T("The model is georeferenced in SWEREF 99 TM, so I placed it automatically.")})
 	} else if a.Pin != nil {
 		a.Placement = &ingest.Placement{E: a.Pin.E, N: a.Pin.N}
 	}
@@ -310,12 +326,7 @@ func (a *App) plan() *rules.Plan {
 // Action handles panel events: name is the data-action, value its value.
 func (a *App) Action(name, value, id string) *View {
 	if name == "ask" {
-		a.mu.Lock()
-		a.Chat = append(a.Chat, ChatMsg{"user", value})
-		a.Chat = append(a.Chat, ChatMsg{"app", a.answer(value)})
-		v := a.view()
-		a.mu.Unlock()
-		return v
+		return a.Ask(value)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -356,6 +356,24 @@ func LoadDotEnv(path string) {
 	}
 }
 
+// Secret returns a trimmed secret from the environment variable name, or from
+// the file path in <name>_FILE when the direct variable is empty (Docker/systemd
+// file-mounted secrets). It returns "" if neither is set or the file cannot be read.
+func Secret(name string) string {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v
+	}
+	p := strings.TrimSpace(os.Getenv(name + "_FILE"))
+	if p == "" {
+		return ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
 // Cell fetches the plans for one grid cell of the static layout (see package
 // plans). The query box is padded so that regulations of a building that
 // straddles the cell edge are still included.

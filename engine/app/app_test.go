@@ -3,6 +3,8 @@ package app
 import (
 	"encoding/json"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,10 @@ import (
 
 func newTestApp(t *testing.T) *App {
 	t.Helper()
+	prevStatus := aiStatusFn
+	aiStatusFn = func(string) bool { return false }
+	t.Cleanup(func() { aiStatusFn = prevStatus })
+
 	a, err := New("http://localhost/", ruleset.Boverket2026)
 	if err != nil {
 		t.Fatal(err)
@@ -243,5 +249,102 @@ func TestSwedish(t *testing.T) {
 	v = a.Action("lang", "en", "")
 	if !strings.Contains(v.Panel, "Project details") || v.Lang != "en" {
 		t.Error("switching back to English")
+	}
+}
+
+func TestAskGeminiAndFallback(t *testing.T) {
+	var statusCode int
+	var gotPayload aiAskPayload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/ai/status":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"enabled":true}`))
+		case "/api/ask":
+			if statusCode != 0 && statusCode != http.StatusOK {
+				w.WriteHeader(statusCode)
+				return
+			}
+			if err := json.NewDecoder(r.Body).Decode(&gotPayload); err != nil {
+				t.Fatalf("decode payload: %v", err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"answer":"Window W-04 fails BFS 2024:7 2 kap. 26 § because width + height is 1.1 m."}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	prevStatus := aiStatusFn
+	aiStatusFn = fetchAIStatus
+	t.Cleanup(func() { aiStatusFn = prevStatus })
+
+	a, err := New(srv.URL+"/", ruleset.Boverket2026)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.store = plans.NewStore(func(name string) ([]byte, error) {
+		return os.ReadFile(filepath.Join("testdata/plans", name))
+	})
+	reverseGeocodeFn = func(lon, lat float64) string { return "Valhallavägen 201, Stockholm" }
+
+	a.Init()
+	if !a.aiEnabled {
+		t.Fatal("expected Init to detect AI enabled")
+	}
+	a.DropPin(18.0835, 59.3468)
+	raw, pos := ingest.Sample()
+	rj, _ := json.Marshal(raw)
+	a.LoadModel(rj, pos)
+
+	statusCode = http.StatusOK
+	v := a.Action("ask", "Why does my window fail?", "")
+	if !strings.Contains(v.Chat, "BFS 2024:7 2 kap. 26 §") || !strings.Contains(v.Chat, "ai-tag") {
+		t.Fatalf("expected Gemini AI answer and badge, got: %s", v.Chat)
+	}
+	if gotPayload.Context == nil || gotPayload.Context.Plan == nil || gotPayload.Context.Plan.ID != "EXEMPEL-2023/01" {
+		t.Fatalf("expected plan context sent to AI, got %+v", gotPayload.Context)
+	}
+	if gotPayload.Context.Results == nil || len(gotPayload.Context.Results.Issues) == 0 {
+		t.Fatalf("expected failing issues in AI context")
+	}
+
+	// Rate limit (429) surfaces friendly limit message.
+	statusCode = http.StatusTooManyRequests
+	v = a.Action("ask", "Another question", "")
+	if !strings.Contains(v.Chat, "Too many AI requests") {
+		t.Fatalf("expected rate limit message, got: %s", v.Chat)
+	}
+
+	// Server error (503) falls back to deterministic rule-based answer.
+	statusCode = http.StatusServiceUnavailable
+	v = a.Action("ask", "what does e1 mean?", "")
+	if !strings.Contains(v.Chat, "1200") {
+		t.Fatalf("expected rule-based fallback on 503, got: %s", v.Chat)
+	}
+}
+
+func TestRenderMarkdownAndPrepareFinish(t *testing.T) {
+	htmlOut := string(renderMarkdown("### Heading\n\n- **Bold** item with `W-04`\n- <script>alert(1)</script>\n\n1. First step\n\n> Quoted rule"))
+	for _, want := range []string{"<h4>Heading</h4>", "<ul><li><strong>Bold</strong> item with <code>W-04</code></li>", "&lt;script&gt;alert(1)&lt;/script&gt;", "<ol><li>First step</li></ol>", "<blockquote>Quoted rule</blockquote>"} {
+		if !strings.Contains(htmlOut, want) {
+			t.Fatalf("markdown missing %q in:\n%s", want, htmlOut)
+		}
+	}
+	if strings.Contains(htmlOut, "<script>") {
+		t.Fatalf("raw script tag leaked: %s", htmlOut)
+	}
+
+	a := newTestApp(t)
+	a.Init()
+	a.aiEnabled = true
+	prep := a.PrepareAsk("Why does W-04 fail?")
+	if prep.Fallback || prep.Payload == nil || prep.Payload.Question != "Why does W-04 fail?" {
+		t.Fatalf("unexpected prep: %+v", prep)
+	}
+	v := a.FinishAsk("Why does W-04 fail?", "**W-04** fails.", true, false)
+	if !strings.Contains(v.Chat, "<strong>W-04</strong> fails.") || !strings.Contains(v.Chat, "ai-tag") {
+		t.Fatalf("unexpected finished chat HTML: %s", v.Chat)
 	}
 }

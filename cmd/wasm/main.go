@@ -83,6 +83,19 @@ func main() {
 		name, value, id := str(args, 0), str(args, 1), str(args, 2)
 		return promise(func() (any, error) { return viewJSON(a.Action(name, value, id)) })
 	}))
+	api.Set("prepareAsk", js.FuncOf(func(this js.Value, args []js.Value) any {
+		q := str(args, 0)
+		return promise(func() (any, error) {
+			b, err := json.Marshal(a.PrepareAsk(q))
+			return string(b), err
+		})
+	}))
+	api.Set("finishAsk", js.FuncOf(func(this js.Value, args []js.Value) any {
+		q, ans := str(args, 0), str(args, 1)
+		isAI := len(args) > 2 && args[2].Type() == js.TypeBoolean && args[2].Bool()
+		rateLimited := len(args) > 3 && args[3].Type() == js.TypeBoolean && args[3].Bool()
+		return promise(func() (any, error) { return viewJSON(a.FinishAsk(q, ans, isAI, rateLimited)) })
+	}))
 	// loadModel(rawJSON: string, positions: Uint8Array view of a Float32Array)
 	api.Set("loadModel", js.FuncOf(func(this js.Value, args []js.Value) any {
 		raw := []byte(args[0].String())

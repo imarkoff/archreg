@@ -1,12 +1,330 @@
 package app
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
+	"net/http"
 	"regexp"
 	"strings"
 
+	"github.com/martin/archreg/engine/geo"
 	"github.com/martin/archreg/engine/rules"
 )
+
+// Replaceable in tests.
+var (
+	aiStatusFn = fetchAIStatus
+	askAIFn    = postAskAI
+)
+
+type aiTurn struct {
+	From string `json:"from"`
+	Text string `json:"text"`
+}
+
+type aiAskPayload struct {
+	Question string     `json:"question"`
+	Lang     string     `json:"lang"`
+	History  []aiTurn   `json:"history,omitempty"`
+	Context  *aiContext `json:"context,omitempty"`
+}
+
+type aiContext struct {
+	Lang     string      `json:"lang"`
+	Site     *aiSite     `json:"site,omitempty"`
+	Plan     *aiPlan     `json:"plan,omitempty"`
+	Building *aiBuilding `json:"building,omitempty"`
+	Results  *aiResults  `json:"results,omitempty"`
+}
+
+type aiSite struct {
+	Address string  `json:"address"`
+	SwerefE float64 `json:"swerefE"`
+	SwerefN float64 `json:"swerefN"`
+}
+
+type aiPlan struct {
+	ID             string  `json:"id"`
+	LegallyBinding string  `json:"legallyBinding,omitempty"`
+	PDFOnly        bool    `json:"pdfOnly,omitempty"`
+	Regulations    []aiReg `json:"regulations,omitempty"`
+}
+
+type aiReg struct {
+	Label string `json:"label,omitempty"`
+	Text  string `json:"text,omitempty"`
+	Plain string `json:"plain,omitempty"`
+}
+
+type aiBuilding struct {
+	FileName      string          `json:"fileName,omitempty"`
+	Storeys       int             `json:"storeys"`
+	RidgeHeight   float64         `json:"ridgeHeight"`
+	FootprintArea float64         `json:"footprintAreaM2"`
+	Placed        bool            `json:"placed"`
+	RotationDeg   float64         `json:"rotationDeg,omitempty"`
+	Project       Project         `json:"project"`
+	RoomCount     int             `json:"roomCount"`
+	WindowCount   int             `json:"windowCount"`
+	DoorCount     int             `json:"doorCount"`
+	Rooms         []rules.Element `json:"rooms,omitempty"`
+	Windows       []rules.Element `json:"windows,omitempty"`
+	Doors         []rules.Element `json:"doors,omitempty"`
+}
+
+type aiResults struct {
+	Summary       map[rules.Status]int `json:"summary"`
+	SelectedIssue string               `json:"selectedIssue,omitempty"`
+	Issues        []aiIssue            `json:"issues,omitempty"`
+}
+
+type aiIssue struct {
+	RuleID   string   `json:"ruleId"`
+	Group    string   `json:"group"`
+	Status   string   `json:"status"`
+	Title    string   `json:"title"`
+	Message  string   `json:"message"`
+	Elements []string `json:"elements,omitempty"`
+	Source   string   `json:"source,omitempty"`
+}
+
+func fetchAIStatus(u string) bool {
+	b, err := httpGet(u)
+	if err != nil {
+		return false
+	}
+	var s struct {
+		Enabled bool `json:"enabled"`
+	}
+	return json.Unmarshal(b, &s) == nil && s.Enabled
+}
+
+func postAskAI(u string, payload aiAskPayload) (string, error) {
+	reqBody, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	b, err := httpPost(u, "application/json", reqBody)
+	if err != nil {
+		return "", err
+	}
+	var resp struct {
+		Answer string `json:"answer"`
+	}
+	if err := json.Unmarshal(b, &resp); err != nil {
+		return "", err
+	}
+	ans := strings.TrimSpace(resp.Answer)
+	if ans == "" {
+		return "", errors.New("empty AI response")
+	}
+	return ans, nil
+}
+
+type AskPrep struct {
+	Fallback bool          `json:"fallback"`
+	Payload  *aiAskPayload `json:"payload,omitempty"`
+	View     *View         `json:"view"`
+}
+
+// PrepareAsk records the user's question and either returns an immediate
+// rule-based fallback View (when AI is disabled) or a payload for streaming.
+func (a *App) PrepareAsk(q string) *AskPrep {
+	q = strings.TrimSpace(q)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if q == "" {
+		return &AskPrep{Fallback: true, View: a.view()}
+	}
+	if !a.aiEnabled {
+		a.Chat = append(a.Chat, ChatMsg{From: "user", Text: q})
+		a.Chat = append(a.Chat, ChatMsg{From: "app", Text: a.answer(q)})
+		return &AskPrep{Fallback: true, View: a.view()}
+	}
+	history := a.recentChatHistory()
+	payload := &aiAskPayload{
+		Question: q,
+		Lang:     string(a.Lang),
+		History:  history,
+		Context:  a.buildAIContext(),
+	}
+	a.Chat = append(a.Chat, ChatMsg{From: "user", Text: q})
+	return &AskPrep{Fallback: false, Payload: payload, View: a.view()}
+}
+
+// FinishAsk records the completed AI answer (or falls back to the offline
+// responder if ans is empty) and returns the updated View.
+func (a *App) FinishAsk(q, ans string, isAI, rateLimited bool) *View {
+	q = strings.TrimSpace(q)
+	ans = strings.TrimSpace(ans)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ans == "" {
+		isAI = false
+		if rateLimited {
+			ans = a.Lang.T("Too many AI requests right now; wait a moment and try again.")
+		} else {
+			ans = a.answer(q)
+		}
+	}
+	a.Chat = append(a.Chat, ChatMsg{From: "app", Text: ans, AI: isAI})
+	return a.view()
+}
+
+func (a *App) recentChatHistory() []aiTurn {
+	history := make([]aiTurn, 0, len(a.Chat))
+	start := 0
+	if len(a.Chat) > 8 {
+		start = len(a.Chat) - 8
+	}
+	for _, m := range a.Chat[start:] {
+		history = append(history, aiTurn{From: m.From, Text: m.Text})
+	}
+	return history
+}
+
+// Ask answers a user question via the server-side Gemini endpoint when enabled,
+// falling back cleanly to the offline rule-based responder when disabled or unreachable.
+func (a *App) Ask(q string) *View {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		a.mu.Lock()
+		v := a.view()
+		a.mu.Unlock()
+		return v
+	}
+
+	a.mu.Lock()
+	var payload *aiAskPayload
+	if a.aiEnabled {
+		payload = &aiAskPayload{
+			Question: q,
+			Lang:     string(a.Lang),
+			History:  a.recentChatHistory(),
+			Context:  a.buildAIContext(),
+		}
+	}
+	a.Chat = append(a.Chat, ChatMsg{From: "user", Text: q})
+	askURL := a.apiURL("api/ask")
+	lang := a.Lang
+	a.mu.Unlock()
+
+	var (
+		reply string
+		isAI  bool
+	)
+	if payload != nil {
+		ans, err := askAIFn(askURL, *payload)
+		if err == nil && ans != "" {
+			reply = ans
+			isAI = true
+		} else {
+			var se httpStatusError
+			if errors.As(err, &se) && se.Status == http.StatusTooManyRequests {
+				reply = lang.T("Too many AI requests right now; wait a moment and try again.")
+			}
+		}
+	}
+
+	a.mu.Lock()
+	if reply == "" {
+		reply = a.answer(q)
+	}
+	a.Chat = append(a.Chat, ChatMsg{From: "app", Text: reply, AI: isAI})
+	v := a.view()
+	a.mu.Unlock()
+	return v
+}
+
+// buildAIContext gathers a bounded snapshot of the current site, plan, building,
+// and check output for the AI prompt. Caller holds a.mu.
+func (a *App) buildAIContext() *aiContext {
+	ctx := &aiContext{Lang: string(a.Lang)}
+	if a.Pin != nil {
+		ctx.Site = &aiSite{
+			Address: a.Pin.Address,
+			SwerefE: math.Round(a.Pin.E*10) / 10,
+			SwerefN: math.Round(a.Pin.N*10) / 10,
+		}
+	}
+	if p := a.plan(); p != nil {
+		ap := &aiPlan{
+			ID:             p.ID,
+			LegallyBinding: p.LegallyBinding,
+			PDFOnly:        p.PDFOnly,
+		}
+		for i, r := range p.Regulations {
+			if i >= 40 {
+				break
+			}
+			_, plain := rules.Describe(r, a.Lang)
+			ap.Regulations = append(ap.Regulations, aiReg{
+				Label: r.Label,
+				Text:  r.Text,
+				Plain: plain,
+			})
+		}
+		ctx.Plan = ap
+	}
+	if a.Building != nil {
+		ab := &aiBuilding{
+			FileName:      a.Building.FileName,
+			Storeys:       a.Building.Storeys,
+			RidgeHeight:   math.Round(a.Building.RidgeHeight*100) / 100,
+			FootprintArea: math.Round(geo.Area(a.Building.Footprint)*10) / 10,
+			Placed:        a.Placement != nil,
+			Project:       a.Project,
+			RoomCount:     len(a.Building.Rooms),
+			WindowCount:   len(a.Building.Windows),
+			DoorCount:     len(a.Building.Doors),
+			Rooms:         capElements(a.Building.Rooms, 25),
+			Windows:       capElements(a.Building.Windows, 25),
+			Doors:         capElements(a.Building.Doors, 25),
+		}
+		if a.Placement != nil {
+			ab.RotationDeg = a.Placement.RotationDeg
+		}
+		ctx.Building = ab
+	}
+	if a.Output != nil {
+		ar := &aiResults{Summary: a.Output.Summary}
+		if sel := a.selectedResult(); sel != nil {
+			ar.SelectedIssue = sel.RuleID
+		}
+		for _, r := range a.Output.Results {
+			if r.Status == rules.Pass {
+				continue
+			}
+			if len(ar.Issues) >= 50 {
+				break
+			}
+			title := r.Short
+			if title == "" {
+				title = r.Title
+			}
+			ar.Issues = append(ar.Issues, aiIssue{
+				RuleID:   r.RuleID,
+				Group:    string(r.Group),
+				Status:   string(r.Status),
+				Title:    title,
+				Message:  r.Message,
+				Elements: r.Elements,
+				Source:   strings.TrimSpace(r.Source.Title + sect(r.Source.Section)),
+			})
+		}
+		ctx.Results = ar
+	}
+	return ctx
+}
+
+func capElements(els []rules.Element, max int) []rules.Element {
+	if len(els) <= max {
+		return els
+	}
+	return els[:max]
+}
 
 // Rule-based answers (README option 1): explain checks and plan regulations
 // from the data the app already has. No language model, works offline.

@@ -198,5 +198,5 @@
 {{end}}
 
 {{define "chat"}}
-{{range .}}<div class="msg {{.From}}">{{.Text}}</div>{{end}}
+{{range .}}{{if eq .From "app"}}<div class="msg app md{{if .AI}} ai{{end}}">{{md .Text}}{{if .AI}}<span class="ai-tag">{{t "AI · verify against official rules"}}</span>{{end}}</div>{{else}}<div class="msg {{.From}}">{{.Text}}</div>{{end}}{{end}}
 {{end}}

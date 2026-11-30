@@ -25,6 +25,7 @@ const UI = {
     cantStart: (e) => `Couldn't start the app: ${e}`, noMatches: (q) => `No matches for “${q}”`,
     hint: "Drag the building to move it, and the round handle to rotate it. Switch to 3D map to see it among its neighbours.",
     rotate: "Drag to rotate the building",
+    thinking: "Thinking…",
   },
   sv: {
     welcome: "Välkommen till", search: "Sök adress, plats eller koordinater", import: "Importera modell",
@@ -35,6 +36,7 @@ const UI = {
     cantStart: (e) => `Appen kunde inte starta: ${e}`, noMatches: (q) => `Inga träffar för ”${q}”`,
     hint: "Dra i byggnaden för att flytta den och i det runda handtaget för att vrida den. Byt till 3D-karta för att se den bland grannarna.",
     rotate: "Dra för att vrida byggnaden",
+    thinking: "Tänker…",
   },
 };
 let lang = (() => {
@@ -572,11 +574,220 @@ search.form.addEventListener("submit", async (e) => {
 // The ask bar sits at the bottom of the left side at all times; answers
 // show above it until folded, and come back with the next question.
 let chatFolded = false;
-$("#ask").addEventListener("submit", (e) => {
+let askBusy = false;
+
+function renderInlineDOM(parent, s) {
+  let i = 0, buf = "";
+  const flush = () => { if (buf) { parent.append(document.createTextNode(buf)); buf = ""; } };
+  while (i < s.length) {
+    if (s[i] === "`") {
+      const end = s.indexOf("`", i + 1);
+      if (end !== -1) {
+        flush();
+        const code = document.createElement("code");
+        code.textContent = s.slice(i + 1, end);
+        parent.append(code);
+        i = end + 1;
+        continue;
+      }
+    } else if (s.startsWith("**", i)) {
+      const end = s.indexOf("**", i + 2);
+      if (end > i + 2) {
+        flush();
+        const strong = document.createElement("strong");
+        renderInlineDOM(strong, s.slice(i + 2, end));
+        parent.append(strong);
+        i = end + 2;
+        continue;
+      }
+    } else if (s[i] === "*") {
+      const end = s.indexOf("*", i + 1);
+      if (end > i + 1) {
+        flush();
+        const em = document.createElement("em");
+        renderInlineDOM(em, s.slice(i + 1, end));
+        parent.append(em);
+        i = end + 1;
+        continue;
+      }
+    }
+    buf += s[i++];
+  }
+  flush();
+}
+
+function renderMarkdownDOM(container, text) {
+  const frag = document.createDocumentFragment();
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  let para = [];
+  const flushPara = () => {
+    if (!para.length) return;
+    const p = document.createElement("p");
+    para.forEach((l, idx) => {
+      if (idx > 0) p.append(document.createElement("br"));
+      renderInlineDOM(p, l);
+    });
+    frag.append(p);
+    para = [];
+  };
+
+  for (let i = 0; i < lines.length;) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) { flushPara(); i++; continue; }
+
+    if (trimmed.startsWith("```")) {
+      flushPara(); i++;
+      const codeLines = [];
+      while (i < lines.length && !lines[i].trim().startsWith("```")) codeLines.push(lines[i++]);
+      if (i < lines.length) i++;
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = codeLines.join("\n");
+      pre.append(code);
+      frag.append(pre);
+      continue;
+    }
+
+    const hm = /^(#{1,6})\s+(.*)$/.exec(trimmed);
+    if (hm) {
+      flushPara();
+      const h = document.createElement("h4");
+      renderInlineDOM(h, hm[2].trim());
+      frag.append(h);
+      i++; continue;
+    }
+
+    if (trimmed.startsWith(">")) {
+      flushPara();
+      const bq = document.createElement("blockquote");
+      let first = true;
+      while (i < lines.length && lines[i].trim().startsWith(">")) {
+        if (!first) bq.append(document.createElement("br"));
+        first = false;
+        renderInlineDOM(bq, lines[i].trim().slice(1).trim());
+        i++;
+      }
+      frag.append(bq);
+      continue;
+    }
+
+    if (/^[-*]\s+/.test(trimmed)) {
+      flushPara();
+      const ul = document.createElement("ul");
+      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+        const li = document.createElement("li");
+        renderInlineDOM(li, lines[i].trim().slice(2).trim());
+        ul.append(li);
+        i++;
+      }
+      frag.append(ul);
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(trimmed)) {
+      flushPara();
+      const ol = document.createElement("ol");
+      while (i < lines.length) {
+        const om = /^\d+\.\s+(.*)$/.exec(lines[i].trim());
+        if (!om) break;
+        const li = document.createElement("li");
+        renderInlineDOM(li, om[1]);
+        ol.append(li);
+        i++;
+      }
+      frag.append(ol);
+      continue;
+    }
+
+    para.push(trimmed);
+    i++;
+  }
+  flushPara();
+  container.replaceChildren(frag);
+}
+
+$("#ask").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const q = e.target.q.value.trim(); if (!q) return;
+  if (askBusy) return;
+  const input = e.target.q;
+  const btn = e.target.querySelector('button[type="submit"]');
+  const q = input.value.trim(); if (!q) return;
   chatFolded = false;
-  e.target.q.value = ""; call("action", "ask", q, "");
+  askBusy = true;
+  input.value = "";
+  if (btn) btn.disabled = true;
+
+  try {
+    const prep = JSON.parse(await archreg.prepareAsk(q));
+    await apply(prep.view);
+    if (prep.fallback) return;
+
+    const chat = $("#chat");
+    const bubble = document.createElement("div");
+    bubble.className = "msg app md thinking";
+    bubble.textContent = L("thinking");
+    chat.append(bubble);
+    $("#chatbox").hidden = false;
+    chat.scrollTop = chat.scrollHeight;
+
+    let fullText = "", rateLimited = false, raf = 0;
+    const paint = () => {
+      raf = 0;
+      bubble.className = "msg app md ai streaming";
+      renderMarkdownDOM(bubble, fullText);
+      chat.scrollTop = chat.scrollHeight;
+    };
+
+    try {
+      const resp = await fetch("api/ask/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(prep.payload),
+      });
+      if (resp.status === 429) {
+        rateLimited = true;
+      } else if (resp.ok && resp.body) {
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        const handleFrame = (frame) => {
+          let ev = "message", dataLines = [];
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) ev = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+          }
+          if (!dataLines.length) return;
+          try {
+            const data = JSON.parse(dataLines.join("\n"));
+            if (ev === "delta" && data.text) {
+              fullText += data.text;
+              if (!raf) raf = requestAnimationFrame(paint);
+            }
+          } catch {}
+        };
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+          let idx;
+          while ((idx = buf.indexOf("\n\n")) !== -1) {
+            handleFrame(buf.slice(0, idx));
+            buf = buf.slice(idx + 2);
+          }
+        }
+        if (buf.trim()) handleFrame(buf);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      if (raf) cancelAnimationFrame(raf);
+    }
+    if (fullText) paint();
+    await call("finishAsk", q, fullText, fullText.length > 0, rateLimited);
+  } finally {
+    askBusy = false;
+    if (btn) btn.disabled = false;
+  }
 });
 $("#chat-fold").addEventListener("click", () => { chatFolded = true; $("#chatbox").hidden = true; });
 $("#import").addEventListener("click", () => $("#file").click());
