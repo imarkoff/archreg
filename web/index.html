@@ -24,8 +24,8 @@
 <body>
   <header class="top">
     <div class="brand">
-      <span class="welcome" data-i18n="welcome">Welcome to</span>
-      <span class="name">[App name]</span>
+      <span class="name">Archreg</span>
+      <span class="tagline" data-i18n="tagline">Detaljplan &amp; building rules</span>
     </div>
     <form id="search" class="search" role="search">
       <input name="q" type="search" placeholder="Search address, place or coordinates" aria-label="Search address, place or coordinates" data-i18n-placeholder="search" data-i18n-aria="search"
@@ -33,38 +33,28 @@
       <ul id="suggest" class="suggest" role="listbox" aria-label="Suggestions" hidden></ul>
     </form>
     <div class="langs" role="group" aria-label="Language">
-      <button data-lang="sv" aria-pressed="false" title="Svenska">SV</button>
-      <button data-lang="en" aria-pressed="false" title="English">EN</button>
+      <button type="button" data-lang="sv" aria-pressed="false" title="Svenska">SV</button>
+      <button type="button" data-lang="en" aria-pressed="false" title="English">EN</button>
     </div>
-    <button id="import" class="dark" data-i18n="import">Import design</button>
+    <button type="button" id="chat-toggle" class="chat-toggle" aria-expanded="false" aria-controls="askpane">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span data-i18n="askAI">Ask AI</span>
+    </button>
+    <button type="button" id="import" class="dark" data-i18n="import">Import design</button>
     <input id="file" type="file" accept=".ifc,.3dm" hidden>
   </header>
 
-  <main class="layout">
+  <main id="layout" class="layout">
     <aside class="side">
       <!-- Go renders the menu rail and the pane into #panel (display: contents). -->
       <div id="panel" class="side-grid"></div>
-      <div id="askpane" class="askpane">
-        <div id="chatbox" class="chatbox" hidden>
-          <button type="button" id="chat-fold" class="chat-fold" aria-label="Hide answers" title="Hide answers" data-i18n-aria="hideAnswers" data-i18n-title="hideAnswers">
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 9l6 6 6-6"/></svg>
-          </button>
-          <div id="chat" class="chat" aria-live="polite"></div>
-        </div>
-        <form id="ask" class="ask">
-          <input name="q" placeholder="Ask, e.g. why does my window fail? What is e1?" autocomplete="off" aria-label="Ask a question" data-i18n-placeholder="askPlaceholder" data-i18n-aria="ask">
-          <button type="submit" class="round" aria-label="Send" data-i18n-aria="send">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg>
-          </button>
-        </form>
-      </div>
     </aside>
 
     <section class="stage" aria-label="Map and 3D view">
       <div class="seg" role="group" aria-label="View">
-        <button data-view="map" aria-pressed="true" data-i18n="map">Map</button>
-        <button data-view="map3d" aria-pressed="false" title="Tilted map with surrounding buildings, the plan's height limits and your model" data-i18n="map3d" data-i18n-title="map3dTitle">3D map</button>
-        <button data-view="3d" aria-pressed="false" title="Look at the model on its own" data-i18n="model" data-i18n-title="modelTitle">Model</button>
+        <button type="button" data-view="map" aria-pressed="true" data-i18n="map">Map</button>
+        <button type="button" data-view="map3d" aria-pressed="false" title="Tilted map with surrounding buildings, the plan's height limits and your model" data-i18n="map3d" data-i18n-title="map3dTitle">3D map</button>
+        <button type="button" data-view="3d" aria-pressed="false" title="Look at the model on its own" data-i18n="model" data-i18n-title="modelTitle">Model</button>
       </div>
       <div id="map"></div>
       <div id="map-legend" class="map-legend" hidden>
@@ -75,7 +65,50 @@
       <div id="viewer" hidden></div>
       <div id="loading" class="loading">Loading…</div>
     </section>
+
+    <aside id="askpane" class="askpane" aria-label="AI Assistant" hidden>
+      <div class="askhead">
+        <h2 data-i18n="aiTitle">AI Assistant</h2>
+        <button type="button" id="chat-fold" class="chat-fold" aria-label="Close AI chat" title="Close AI chat" data-i18n-aria="hideAnswers" data-i18n-title="hideAnswers">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div id="chatbox" class="chatbox">
+        <p id="chat-empty" class="chat-empty small muted" data-i18n="chatEmpty">Ask about a rule, plan code, or click Ask AI on any issue.</p>
+        <div id="chat" class="chat" aria-live="polite"></div>
+      </div>
+      <form id="ask" class="ask">
+        <input name="q" placeholder="Ask about a rule or issue…" autocomplete="off" aria-label="Ask a question" data-i18n-placeholder="askPlaceholder" data-i18n-aria="ask">
+        <button type="submit" class="round" aria-label="Send" data-i18n-aria="send">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg>
+        </button>
+      </form>
+    </aside>
   </main>
-  <div id="toast" class="toast" role="status" hidden></div>
+
+  <dialog id="import-dialog" class="import-dialog" closedby="any" aria-labelledby="import-dialog-title">
+    <div class="dialog-head">
+      <h1 id="import-dialog-title" data-i18n="importTitle">Import building design</h1>
+      <button type="button" id="import-close" class="dialog-close" aria-label="Close" data-i18n-aria="close">×</button>
+    </div>
+    <p class="small muted" data-i18n="importFormatsIntro">Supported 3D model formats:</p>
+    <ul class="format-list">
+      <li><code>.ifc</code> — <span data-i18n="formatIfc">IFC from Revit, ArchiCAD or SketchUp (include rooms/IfcSpace)</span></li>
+      <li><code>.3dm</code> — <span data-i18n="format3dm">Rhino 3D model</span></li>
+    </ul>
+    <div class="dialog-actions">
+      <button type="button" id="import-choose" class="primary" autofocus data-i18n="chooseFile">Choose .ifc or .3dm file…</button>
+      <button type="button" id="import-sample" data-i18n="trySample">Try sample</button>
+      <button type="button" id="import-cancel" data-i18n="cancel">Cancel</button>
+    </div>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" role="region" aria-label="Notifications">
+    <div id="toast" class="toast" popover="manual">
+      <span id="toast-text"></span>
+      <button type="button" class="toast-close" popovertarget="toast" popovertargetaction="hide" aria-label="Close" data-i18n-aria="close">×</button>
+    </div>
+    <div id="toast-live" class="visually-hidden" aria-live="polite"></div>
+  </div>
 </body>
 </html>

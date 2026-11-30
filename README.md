@@ -91,12 +91,8 @@ The app must **never show a pass it can't back up**. When it's unsure, it says s
 ### Questions (chat panel)
 The *Start asking…* field lets users ask things like *"Why does my window fail?"* or *"What does e1 mean in this plan?"*.
 
-> **Open question:** a real AI assistant needs a language model API, which means an API key and therefore a server (see [API keys](#api-keys-and-why-there-is-no-runtime-backend)). Options:
-> 1. Rule-based answers only: explain any check or plan regulation from the data the app already has. Works fully static.
-> 2. Add a small serverless function that holds the LLM key. Breaks the "no backend" goal.
-> 3. Treat it as a design concept in the prototype and test it with a Wizard-of-Oz setup.
->
-> For the HCI course, option 1 or 3 is enough.
+- **With `GEMINI_API_KEY` set on the server (`cmd/serve`)**: questions go through `POST /api/ask` on the Go server, which calls Gemini (`gemini-3.5-flash-lite` by default, configurable via `GEMINI_MODEL`, using the Interactions API with `store: false`) grounded in the active site, `detaljplan`, model summary, and rule results.
+- **Without an API key (static hosting or offline)**: the app falls back to the built-in rule-based responder (`engine/app/chat.go`), which explains plan codes, failing checks, and regulation basics directly from the app's data.
 
 ---
 
@@ -336,8 +332,8 @@ How the engine stays honest:
 Any key used by code running in the browser can be read by the user: it shows up in the request in DevTools → Network. Hiding it in obfuscated JavaScript or compiled WASM doesn't change that. So:
 
 - **No secret keys in the app.** Ever.
-- Keys live only in the **build script** (as GitHub Actions secrets), which fetches data and publishes plain static files.
-- If something must be fetched live with a key, it goes through the server, which holds the key. `cmd/serve` does this for detaljplaner (see [Run it](#run-it)); the browser only ever sees the plan JSON. It's optional: without credentials the site is fully static.
+- Keys live only in the **build script** (as GitHub Actions secrets) or on the **server** (`cmd/serve`, via environment variables, a `chmod 600 .env` file excluded by `.gitignore` and `.dockerignore`, or Docker/systemd `*_FILE` secrets such as `GEMINI_API_KEY_FILE`, `LM_CLIENT_ID_FILE`, `LM_CLIENT_SECRET_FILE`).
+- `cmd/serve` holds `LM_CLIENT_ID`/`LM_CLIENT_SECRET` for live detaljplaner and `GEMINI_API_KEY` for `POST /api/ask`; the browser only ever sees plan JSON and chat replies. Without credentials the site still runs fully statically with sample plans and rule-based chat.
 - Address search uses [Photon](https://photon.komoot.io) (OpenStreetMap, no key, built for search-as-you-type) for suggestions. Nominatim is the fallback for submitted searches and does the reverse lookup when you click the map; its usage policy forbids autocomplete, so it never gets keystrokes. The search box also takes coordinates: WGS84 (`59.3468, 18.0835`) or SWEREF 99 TM (`674800 6582000`).
 
 ---

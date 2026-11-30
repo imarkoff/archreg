@@ -167,10 +167,14 @@ func checkRule(m *Model, building Element, rule Rule) []Result {
 		case Fail:
 			if rule.OnFail == "manual" {
 				o.status = Manual
-				o.msg += " " + rule.FailHint
+				if rule.FailHint != "" {
+					o.msg += " " + rule.FailHint
+				}
 			} else if !binding {
 				o.status = Manual
 				o.msg += " " + tr("This value is guidance, not a binding requirement.")
+			} else if rule.FailHint != "" {
+				o.msg += " " + rule.FailHint
 			}
 		}
 		r := res(o.status, o.msg, []string{elemID(ev.e)})

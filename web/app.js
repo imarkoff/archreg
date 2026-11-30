@@ -17,24 +17,38 @@ const $ = (s) => document.querySelector(s);
 // that live in the page and this file.
 const UI = {
   en: {
-    welcome: "Welcome to", search: "Search address, place or coordinates", import: "Import design",
-    hideAnswers: "Hide answers", askPlaceholder: "Ask, e.g. why does my window fail? What is e1?", ask: "Ask a question", send: "Send",
+    tagline: "Detaljplan & building rules", search: "Search address, place or coordinates", import: "Import design",
+    askAI: "Ask AI", aiTitle: "AI Assistant", hideAnswers: "Close AI chat",
+    chatEmpty: "Ask about a rule, plan code, or click Ask AI on any issue.",
+    askPlaceholder: "Ask about a rule or issue…", ask: "Ask a question", send: "Send",
+    importTitle: "Import building design", importFormatsIntro: "Supported 3D model formats:",
+    formatIfc: "IFC from Revit, ArchiCAD or SketchUp (include rooms/IfcSpace)",
+    format3dm: "Rhino 3D model", chooseFile: "Choose .ifc or .3dm file…",
+    trySample: "Try sample", cancel: "Cancel", close: "Close",
     map: "Map", map3d: "3D map", map3dTitle: "Tilted map with surrounding buildings, the plan's height limits and your model",
     model: "Model", modelTitle: "Look at the model on its own", envLegend: "Plan height limit", osmLegend: "Existing buildings",
     starting: "Starting…", reading: (n) => `Reading ${n}…`, cantRead: (n, e) => `Couldn't read ${n}: ${e}`,
     cantStart: (e) => `Couldn't start the app: ${e}`, noMatches: (q) => `No matches for “${q}”`,
     hint: "Drag the building to move it, and the round handle to rotate it. Switch to 3D map to see it among its neighbours.",
     rotate: "Drag to rotate the building",
+    thinking: "Thinking…",
   },
   sv: {
-    welcome: "Välkommen till", search: "Sök adress, plats eller koordinater", import: "Importera modell",
-    hideAnswers: "Dölj svar", askPlaceholder: "Fråga, t.ex. varför klarar inte mitt fönster kraven? Vad är e1?", ask: "Ställ en fråga", send: "Skicka",
+    tagline: "Detaljplan & byggregler", search: "Sök adress, plats eller koordinater", import: "Importera modell",
+    askAI: "Fråga AI", aiTitle: "AI-assistent", hideAnswers: "Stäng AI-chatt",
+    chatEmpty: "Fråga om en regel, planbeteckning eller klicka Fråga AI på en brist.",
+    askPlaceholder: "Fråga om en regel eller brist…", ask: "Ställ en fråga", send: "Skicka",
+    importTitle: "Importera byggnadsmodell", importFormatsIntro: "Filformat som stöds:",
+    formatIfc: "IFC från Revit, ArchiCAD eller SketchUp (ta med rum/IfcSpace)",
+    format3dm: "Rhino 3D-modell", chooseFile: "Välj .ifc- eller .3dm-fil…",
+    trySample: "Prova exempel", cancel: "Avbryt", close: "Stäng",
     map: "Karta", map3d: "3D-karta", map3dTitle: "Lutad karta med omgivande byggnader, planens höjdgränser och din modell",
     model: "Modell", modelTitle: "Titta på modellen för sig", envLegend: "Planens höjdgräns", osmLegend: "Befintliga byggnader",
     starting: "Startar…", reading: (n) => `Läser ${n}…`, cantRead: (n, e) => `Kunde inte läsa ${n}: ${e}`,
     cantStart: (e) => `Appen kunde inte starta: ${e}`, noMatches: (q) => `Inga träffar för ”${q}”`,
     hint: "Dra i byggnaden för att flytta den och i det runda handtaget för att vrida den. Byt till 3D-karta för att se den bland grannarna.",
     rotate: "Dra för att vrida byggnaden",
+    thinking: "Tänker…",
   },
 };
 let lang = (() => {
@@ -61,11 +75,62 @@ for (const b of document.querySelectorAll("[data-lang]")) b.addEventListener("cl
   await call("action", "lang", lang, "");
 });
 const loading = (on, text = "Loading…") => { $("#loading").hidden = !on; $("#loading").textContent = text; };
-let toastTimer;
-function toast(msg) {
-  const t = $("#toast"); t.textContent = msg; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 6000);
+
+if (!Object.hasOwn(HTMLElement.prototype, "popover")) {
+  import("https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js").catch(() => {});
 }
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (e, dialog) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+    let pressedOutside = false;
+    dialog.addEventListener("pointerdown", (e) => { pressedOutside = outside(e, dialog); });
+    dialog.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e, dialog)) dialog.close(); });
+  }
+}
+
+let toastTimer;
+function hideToast() {
+  const t = $("#toast");
+  clearTimeout(toastTimer);
+  if (typeof t.hidePopover === "function") {
+    try { if (t.matches(":popover-open")) t.hidePopover(); } catch {}
+  } else {
+    t.classList.remove(":popover-open");
+  }
+}
+function scheduleToastHide() {
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    const t = $("#toast");
+    if (t.contains(document.activeElement)) return;
+    hideToast();
+  }, 6000);
+}
+function toast(msg) {
+  const t = $("#toast");
+  $("#toast-text").textContent = msg;
+  if (typeof t.showPopover === "function") {
+    try { if (!t.matches(":popover-open")) t.showPopover(); } catch {}
+  } else {
+    t.classList.add(":popover-open");
+  }
+  if (typeof document.ariaNotify === "function") {
+    document.ariaNotify(msg);
+  } else {
+    const live = $("#toast-live");
+    if (live) live.textContent = msg;
+  }
+  scheduleToastHide();
+}
+$("#toast").addEventListener("focusout", () => {
+  requestAnimationFrame(() => {
+    const t = $("#toast");
+    if (!t.contains(document.activeElement)) scheduleToastHide();
+  });
+});
 
 // ---------------------------------------------------------------- WASM ----
 async function startGo() {
@@ -92,8 +157,8 @@ async function call(fn, ...args) {
 const map = new maplibregl.Map({
   container: "map",
   style: "https://tiles.openfreemap.org/styles/positron",
-  center: [18.078, 59.346],
-  zoom: 14,
+  center: [18.083, 59.341],
+  zoom: 13.8,
   attributionControl: { compact: true },
   maxPitch: 75,
 });
@@ -104,6 +169,7 @@ let mapReady = new Promise((r) => map.on("load", r));
 
 map.on("load", () => {
   map.addSource("plans", { type: "geojson", data: empty });
+  map.addSource("plan-labels", { type: "geojson", data: empty });
   map.addSource("regs", { type: "geojson", data: empty });
   map.addSource("footprint", { type: "geojson", data: empty });
   map.addSource("envelope", { type: "geojson", data: empty });
@@ -123,6 +189,11 @@ map.on("load", () => {
   map.addLayer({ id: "plans-line", type: "line", source: "plans",
     paint: { "line-color": "#1d1b20", "line-width": ["case", ["get", "selected"], 2.5, 1.2],
              "line-dasharray": ["case", ["get", "pdfOnly"], ["literal", [2, 2]], ["literal", [1, 0]]] } });
+  map.addLayer({ id: "plans-label", type: "symbol", source: "plan-labels", minzoom: 10.5,
+    layout: { "text-field": ["step", ["zoom"], ["get", "id"], 13.5, ["get", "label"]], "text-font": ["Noto Sans Bold"],
+              "text-size": ["interpolate", ["linear"], ["zoom"], 10.5, 9, 13.5, 10.5, 16, 12],
+              "text-line-height": 1.15, "text-max-width": 14, "text-allow-overlap": false },
+    paint: { "text-color": "#1d1b20", "text-halo-color": "#ffffff", "text-halo-width": 1.6 } });
   map.addLayer({ id: "regs-fill", type: "fill", source: "regs",
     paint: { "fill-color": ["match", ["get", "kind"], "prickmark", "#c62828", "korsmark", "#ef8f00", "#5c6bc0"], "fill-opacity": 0.22 } });
   map.addLayer({ id: "regs-line", type: "line", source: "regs",
@@ -261,6 +332,8 @@ function applyPlace(p) {
 }
 
 let lastFootprint = null;
+let lastPin = null;
+let lastPlans = null;
 map.on("click", (e) => {
   if (dragging.moved) return;
   if (map.queryRenderedFeatures(e.point, { layers: ["footprint-fill"] }).length) return;
@@ -301,12 +374,45 @@ async function sendMove(lng, lat) {
   dragging.busy = false;
   if (dragging.next) { const n = dragging.next; dragging.next = null; sendMove(...n); }
 }
-function centroid(f) {
-  const ring = f?.features?.[0]?.geometry?.coordinates?.[0];
-  if (!ring) return null;
+function ringCentroid(ring) {
+  if (!ring || ring.length < 3) return null;
   let x = 0, y = 0; const n = ring.length - 1;
   for (let i = 0; i < n; i++) { x += ring[i][0]; y += ring[i][1]; }
   return [x / n, y / n];
+}
+function centroid(f) {
+  return ringCentroid(f?.features?.[0]?.geometry?.coordinates?.[0]);
+}
+function featureCentroid(f) {
+  const g = f?.geometry;
+  if (!g) return null;
+  if (g.type === "Polygon") return ringCentroid(g.coordinates?.[0]);
+  if (g.type === "MultiPolygon") return ringCentroid(g.coordinates?.[0]?.[0]);
+  return null;
+}
+function selectedCenter() {
+  const fp = centroid(lastFootprint);
+  if (fp) return fp;
+  if (lastPin) return lastPin;
+  const sel = lastPlans?.features?.find((f) => f.properties?.selected);
+  if (sel) return featureCentroid(sel);
+  return null;
+}
+function formatPlanLabel(props) {
+  const id = props?.id || "";
+  let name = (props?.name || "").replace(/^Exempelplan\s+/i, "").replace(/\s*\([^)]*fiktiv[^)]*\)\s*/gi, "").trim();
+  return name && name !== id ? `${id}\n${name}` : id;
+}
+function planLabelFeatures(plansFC) {
+  const features = [];
+  for (const f of plansFC?.features ?? []) {
+    const c = featureCentroid(f);
+    const label = formatPlanLabel(f.properties);
+    const id = f.properties?.id || "";
+    if (!c || !label) continue;
+    features.push({ type: "Feature", geometry: { type: "Point", coordinates: c }, properties: { id, label, selected: !!f.properties?.selected } });
+  }
+  return { type: "FeatureCollection", features };
 }
 
 // ------------------------------------------------------------- 3D view ----
@@ -408,7 +514,16 @@ function show(view) {
   for (const id of ["buildings-3d", "envelope"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", tilted ? "visible" : "none");
   $("#map-legend").hidden = !tilted;
   hideReplacedSoon();
-  if (tilted && map.getPitch() < 30) map.easeTo({ pitch: 60, bearing: map.getBearing() || -20, zoom: Math.max(map.getZoom(), 16.5), duration: 900 });
+  if (tilted) {
+    const center = selectedCenter();
+    const opts = { zoom: Math.max(map.getZoom(), 16.5), duration: 900 };
+    if (map.getPitch() < 30) {
+      opts.pitch = 60;
+      opts.bearing = map.getBearing() || -20;
+    }
+    if (center) opts.center = center;
+    if (center || map.getPitch() < 30) map.easeTo(opts);
+  }
   if (!tilted && map.getPitch() > 0) map.easeTo({ pitch: 0, bearing: 0, duration: 600 });
   map.triggerRepaint();
 }
@@ -416,31 +531,44 @@ for (const b of document.querySelectorAll(".seg button")) b.addEventListener("cl
 
 // ---------------------------------------------------------- apply view ----
 let lastTab = "";
+const userDetailsState = new Map();
 async function apply(v) {
-  // Keep the pane's scroll position across re-renders of the same tab.
+  // Keep the pane's scroll position and explicit <details> toggles across re-renders of the same tab.
   const old = $("#panel .pane"); const scroll = old && v.tab === lastTab ? old.scrollTop : 0;
   $("#panel").innerHTML = v.panel;
-  const pane = $("#panel .pane"); if (pane) pane.scrollTop = scroll;
+  const pane = $("#panel .pane");
+  if (pane) {
+    if (v.tab === "model") {
+      for (const d of pane.querySelectorAll("details.card")) {
+        const key = d.id || d.querySelector("summary h3")?.textContent?.trim();
+        if (key && userDetailsState.has(key)) d.open = userDetailsState.get(key);
+      }
+    }
+    pane.scrollTop = scroll;
+  }
   lastTab = v.tab;
   const chat = $("#chat"); chat.innerHTML = v.chat;
-  $("#chatbox").hidden = chatFolded || !chat.children.length;
+  $("#chat-empty").hidden = chat.children.length > 0;
   chat.scrollTop = chat.scrollHeight;
   if (v.error) toast(v.error);
 
   await mapReady;
   map.getSource("plans").setData(v.map.plans);
+  map.getSource("plan-labels").setData(planLabelFeatures(v.map.plans));
   map.getSource("regs").setData(v.map.regs);
   map.getSource("footprint").setData(v.map.footprint);
   map.getSource("envelope").setData(v.map.envelope);
   const note = $("#map-note"); note.textContent = v.map.envelopeNote || ""; note.hidden = !v.map.envelopeNote;
   lastFootprint = v.map.footprint;
+  lastPin = v.map.pin || null;
+  lastPlans = v.map.plans || null;
   applyPlace(v.map.place || null);
   if (v.map.pin) pin.setLngLat(v.map.pin).addTo(map); else pin.remove();
   if (v.map.flyTo) map.flyTo({ center: [v.map.flyTo[0], v.map.flyTo[1]], zoom: v.map.flyTo[2] });
 
   if (v.model) {
-    if (v.model.clear) { lastGeometry = null; buildMeshes(); }
-    if (v.model.rebuild) buildMeshes();
+    if (v.model.clear) { lastGeometry = null; userDetailsState.clear(); buildMeshes(); }
+    if (v.model.rebuild) { userDetailsState.clear(); buildMeshes(); }
     if (v.model.fit) fitViewer();
     if (viewer.renderer) highlight(v.model.highlight || []);
   }
@@ -449,11 +577,24 @@ async function apply(v) {
 }
 
 // ------------------------------------------------------- panel events ----
+function openImportDialog() { $("#import-dialog").showModal(); }
+$("#panel").addEventListener("toggle", (e) => {
+  const d = e.target;
+  if (lastTab === "model" && d.tagName === "DETAILS" && d.classList.contains("card")) {
+    const key = d.id || d.querySelector("summary h3")?.textContent?.trim();
+    if (key) userDetailsState.set(key, d.open);
+  }
+}, true);
 $("#panel").addEventListener("click", (e) => {
+  const askBtn = e.target.closest("button[data-ask-prompt]");
+  if (askBtn) {
+    askQuestion(askBtn.dataset.askPrompt);
+    return;
+  }
   const t = e.target.closest("button[data-action]");
   if (!t) return;
   const a = t.dataset.action;
-  if (a === "import") return $("#file").click();
+  if (a === "import") return openImportDialog();
   if (a === "sample") return loadSample();
   call("action", a, t.dataset.value ?? "", t.dataset.id ?? "");
 });
@@ -569,17 +710,255 @@ search.form.addEventListener("submit", async (e) => {
     await call("search", q, c.lng, c.lat);
   } finally { setBusy(false); }
 });
-// The ask bar sits at the bottom of the left side at all times; answers
-// show above it until folded, and come back with the next question.
-let chatFolded = false;
+// The AI chat lives in a collapsible right panel so the stage uses full
+// width when closed and the left Issues/Site/Model list is never squished.
+let chatOpen = false;
+let askBusy = false;
+
+function setChatOpen(open) {
+  chatOpen = open;
+  $("#layout").classList.toggle("chat-open", open);
+  $("#askpane").hidden = !open;
+  $("#chat-toggle").setAttribute("aria-expanded", String(open));
+  if (open) {
+    const chat = $("#chat");
+    chat.scrollTop = chat.scrollHeight;
+  }
+  requestAnimationFrame(() => { map.resize(); resizeViewer(); });
+}
+
+function renderInlineDOM(parent, s) {
+  let i = 0, buf = "";
+  const flush = () => { if (buf) { parent.append(document.createTextNode(buf)); buf = ""; } };
+  while (i < s.length) {
+    if (s[i] === "`") {
+      const end = s.indexOf("`", i + 1);
+      if (end !== -1) {
+        flush();
+        const code = document.createElement("code");
+        code.textContent = s.slice(i + 1, end);
+        parent.append(code);
+        i = end + 1;
+        continue;
+      }
+    } else if (s.startsWith("**", i)) {
+      const end = s.indexOf("**", i + 2);
+      if (end > i + 2) {
+        flush();
+        const strong = document.createElement("strong");
+        renderInlineDOM(strong, s.slice(i + 2, end));
+        parent.append(strong);
+        i = end + 2;
+        continue;
+      }
+    } else if (s[i] === "*") {
+      const end = s.indexOf("*", i + 1);
+      if (end > i + 1) {
+        flush();
+        const em = document.createElement("em");
+        renderInlineDOM(em, s.slice(i + 1, end));
+        parent.append(em);
+        i = end + 1;
+        continue;
+      }
+    }
+    buf += s[i++];
+  }
+  flush();
+}
+
+function renderMarkdownDOM(container, text) {
+  const frag = document.createDocumentFragment();
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  let para = [];
+  const flushPara = () => {
+    if (!para.length) return;
+    const p = document.createElement("p");
+    para.forEach((l, idx) => {
+      if (idx > 0) p.append(document.createElement("br"));
+      renderInlineDOM(p, l);
+    });
+    frag.append(p);
+    para = [];
+  };
+
+  for (let i = 0; i < lines.length;) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) { flushPara(); i++; continue; }
+
+    if (trimmed.startsWith("```")) {
+      flushPara(); i++;
+      const codeLines = [];
+      while (i < lines.length && !lines[i].trim().startsWith("```")) codeLines.push(lines[i++]);
+      if (i < lines.length) i++;
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = codeLines.join("\n");
+      pre.append(code);
+      frag.append(pre);
+      continue;
+    }
+
+    const hm = /^(#{1,6})\s+(.*)$/.exec(trimmed);
+    if (hm) {
+      flushPara();
+      const h = document.createElement("h4");
+      renderInlineDOM(h, hm[2].trim());
+      frag.append(h);
+      i++; continue;
+    }
+
+    if (trimmed.startsWith(">")) {
+      flushPara();
+      const bq = document.createElement("blockquote");
+      let first = true;
+      while (i < lines.length && lines[i].trim().startsWith(">")) {
+        if (!first) bq.append(document.createElement("br"));
+        first = false;
+        renderInlineDOM(bq, lines[i].trim().slice(1).trim());
+        i++;
+      }
+      frag.append(bq);
+      continue;
+    }
+
+    if (/^[-*]\s+/.test(trimmed)) {
+      flushPara();
+      const ul = document.createElement("ul");
+      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+        const li = document.createElement("li");
+        renderInlineDOM(li, lines[i].trim().slice(2).trim());
+        ul.append(li);
+        i++;
+      }
+      frag.append(ul);
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(trimmed)) {
+      flushPara();
+      const ol = document.createElement("ol");
+      while (i < lines.length) {
+        const om = /^\d+\.\s+(.*)$/.exec(lines[i].trim());
+        if (!om) break;
+        const li = document.createElement("li");
+        renderInlineDOM(li, om[1]);
+        ol.append(li);
+        i++;
+      }
+      frag.append(ol);
+      continue;
+    }
+
+    para.push(trimmed);
+    i++;
+  }
+  flushPara();
+  container.replaceChildren(frag);
+}
+
+async function askQuestion(rawQ) {
+  if (askBusy) return;
+  const form = $("#ask");
+  const input = form.q;
+  const btn = form.querySelector('button[type="submit"]');
+  const q = rawQ.trim();
+  if (!q) return;
+  setChatOpen(true);
+  askBusy = true;
+  input.value = "";
+  if (btn) btn.disabled = true;
+
+  try {
+    const prep = JSON.parse(await archreg.prepareAsk(q));
+    await apply(prep.view);
+    if (prep.fallback) return;
+
+    const chat = $("#chat");
+    $("#chat-empty").hidden = true;
+    const bubble = document.createElement("div");
+    bubble.className = "msg app md thinking";
+    bubble.textContent = L("thinking");
+    chat.append(bubble);
+    chat.scrollTop = chat.scrollHeight;
+
+    let fullText = "", rateLimited = false, raf = 0;
+    const paint = () => {
+      raf = 0;
+      bubble.className = "msg app md ai streaming";
+      renderMarkdownDOM(bubble, fullText);
+      chat.scrollTop = chat.scrollHeight;
+    };
+
+    try {
+      const resp = await fetch("api/ask/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(prep.payload),
+      });
+      if (resp.status === 429) {
+        rateLimited = true;
+      } else if (resp.ok && resp.body) {
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        const handleFrame = (frame) => {
+          let ev = "message", dataLines = [];
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) ev = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+          }
+          if (!dataLines.length) return;
+          try {
+            const data = JSON.parse(dataLines.join("\n"));
+            if (ev === "delta" && data.text) {
+              fullText += data.text;
+              if (!raf) raf = requestAnimationFrame(paint);
+            }
+          } catch {}
+        };
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+          let idx;
+          while ((idx = buf.indexOf("\n\n")) !== -1) {
+            handleFrame(buf.slice(0, idx));
+            buf = buf.slice(idx + 2);
+          }
+        }
+        if (buf.trim()) handleFrame(buf);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      if (raf) cancelAnimationFrame(raf);
+    }
+    if (fullText) paint();
+    await call("finishAsk", q, fullText, fullText.length > 0, rateLimited);
+  } finally {
+    askBusy = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
 $("#ask").addEventListener("submit", (e) => {
   e.preventDefault();
-  const q = e.target.q.value.trim(); if (!q) return;
-  chatFolded = false;
-  e.target.q.value = ""; call("action", "ask", q, "");
+  askQuestion(e.target.q.value);
 });
-$("#chat-fold").addEventListener("click", () => { chatFolded = true; $("#chatbox").hidden = true; });
-$("#import").addEventListener("click", () => $("#file").click());
+$("#chat-toggle").addEventListener("click", () => {
+  setChatOpen(!chatOpen);
+  if (chatOpen) $("#ask input").focus();
+});
+$("#chat-fold").addEventListener("click", () => {
+  setChatOpen(false);
+  $("#chat-toggle").focus();
+});
+$("#import").addEventListener("click", openImportDialog);
+$("#import-choose").addEventListener("click", () => { $("#import-dialog").close(); $("#file").click(); });
+$("#import-sample").addEventListener("click", async () => { $("#import-dialog").close(); await loadSample(); });
+$("#import-cancel").addEventListener("click", () => $("#import-dialog").close());
+$("#import-close").addEventListener("click", () => $("#import-dialog").close());
 $("#file").addEventListener("change", async (e) => {
   const f = e.target.files[0]; e.target.value = "";
   if (f) await loadFile(f);

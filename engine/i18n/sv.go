@@ -194,6 +194,8 @@ var sv = map[string]string{
 	"Since 1 July 2026 (BFS 2026:4), an apartment building needs at least two bicycle parking spaces per apartment. Enter the numbers under Model › Project details.":                                                                                                                            "Sedan 1 juli 2026 (BFS 2026:4) behöver ett flerbostadshus minst två cykelparkeringar per lägenhet. Ange antalen under Modell › Projektuppgifter.",
 	"BFS 2026:4: apartment buildings with more than 3 car parking spaces need at least one charging point plus cabling for half the spaces; non-residential buildings with more than 5 need one charging point per five spaces.":                                                                 "BFS 2026:4: flerbostadshus med fler än 3 bilplatser behöver minst en laddpunkt och kabeldragning för hälften av platserna; lokalbyggnader med fler än 5 behöver en laddpunkt per fem platser.",
 	"Energy rules are in BFS 2026:9 (from 1 October 2026, replacing BBR chapter 9). They need an energy calculation, so the app marks them as 'check manually'.":                                                                                                                                 "Energikraven finns i BFS 2026:9 (från 1 oktober 2026, ersätter BBR avsnitt 9). De kräver en energiberäkning, så appen markerar dem som ”kontrollera för hand”.",
+	"Too many AI requests right now; wait a moment and try again.": "För många AI-förfrågningar just nu; vänta en stund och försök igen.",
+	"AI · verify against official rules":                           "AI · kontrollera mot gällande regler",
 
 	// --- import notes
 	"No storeys in the model; number of storeys is estimated from height.":                                     "Modellen saknar våningar; antalet våningar uppskattas från höjden.",
@@ -238,6 +240,8 @@ var sv = map[string]string{
 	"%d in model":                         "%d i modellen",
 	"Height above sea level, RH 2000. Needed for plan heights given över nollplanet.": "Höjd över havet, RH 2000. Behövs för planhöjder som anges över nollplanet.",
 	"Ground level (m a.s.l.)":           "Marknivå (m ö.h.)",
+	"Total area of the property (fastighet) in m². Needed for percentage-based footprint limits.": "Fastighetens totala area i m². Behövs för procentbaserade gränser för byggnadsarea.",
+	"Property area (m²)":                "Fastighetsarea (m²)",
 	"Layers":                            "Lager",
 	"(guess)":                           "(gissa)",
 	"building part":                     "byggnadsdel",
@@ -267,6 +271,12 @@ var sv = map[string]string{
 	"Learning tool, not an official review.":   "Ett läroverktyg, ingen officiell granskning.",
 	"draft":                                    "utkast",
 	"Regulation text":                          "Föreskriftstext",
+	"Ask AI":                                   "Fråga AI",
+	"Ask AI about this issue":                  "Fråga AI om detta",
+	"Why does \"%s\" (%s) fail and how can I fix it?":        "Varför underkänns ”%s” (%s) och hur kan jag åtgärda det?",
+	"What is missing for \"%s\" (%s) and where do I enter it?": "Vad saknas för ”%s” (%s) och var anger jag det?",
+	"What should I check by hand for \"%s\" (%s)?":            "Vad behöver jag kontrollera för hand för ”%s” (%s)?",
+	"Why does \"%s\" (%s) pass?":                              "Varför är ”%s” (%s) godkänt?",
 
 	// room types (values stay English; shown translated)
 	"living":      "vardagsrum",

@@ -8,9 +8,32 @@ import (
 	"syscall/js"
 )
 
+type httpStatusError struct {
+	URL    string
+	Status int
+}
+
+func (e httpStatusError) Error() string {
+	return fmt.Sprintf("%s: HTTP %d", e.URL, e.Status)
+}
+
 // httpGet uses the browser's fetch directly; net/http would add megabytes
 // to the WASM file. Must be called from a goroutine, not the JS event loop.
 func httpGet(u string) ([]byte, error) {
+	return httpFetch(u, js.Undefined())
+}
+
+func httpPost(u, contentType string, body []byte) ([]byte, error) {
+	headers := js.Global().Get("Object").New()
+	headers.Set("Content-Type", contentType)
+	opts := js.Global().Get("Object").New()
+	opts.Set("method", "POST")
+	opts.Set("headers", headers)
+	opts.Set("body", string(body))
+	return httpFetch(u, opts)
+}
+
+func httpFetch(u string, opts js.Value) ([]byte, error) {
 	type res struct {
 		b   []byte
 		err error
@@ -36,13 +59,17 @@ func httpGet(u string) ([]byte, error) {
 	onResp = js.FuncOf(func(this js.Value, args []js.Value) any {
 		r := args[0]
 		if !r.Get("ok").Bool() {
-			ch <- res{err: fmt.Errorf("%s: HTTP %d", u, r.Get("status").Int())}
+			ch <- res{err: httpStatusError{URL: u, Status: r.Get("status").Int()}}
 			return nil
 		}
 		r.Call("arrayBuffer").Call("then", onBuf, onErr)
 		return nil
 	})
-	js.Global().Call("fetch", u).Call("then", onResp, onErr)
+	if opts.IsUndefined() || opts.IsNull() {
+		js.Global().Call("fetch", u).Call("then", onResp, onErr)
+	} else {
+		js.Global().Call("fetch", u, opts).Call("then", onResp, onErr)
+	}
 	r := <-ch
 	release()
 	return r.b, r.err

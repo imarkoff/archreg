@@ -103,7 +103,7 @@ func writeJSON(path string, v any) error {
 // --- NGP -------------------------------------------------------------------
 
 func fetchNGP(bbox, status, dump string) ([]rules.Plan, error) {
-	c, err := ngp.New(os.Getenv("LM_CLIENT_ID"), os.Getenv("LM_CLIENT_SECRET"), os.Getenv("LM_ENV"))
+	c, err := ngp.New(ngp.Secret("LM_CLIENT_ID"), ngp.Secret("LM_CLIENT_SECRET"), os.Getenv("LM_ENV"))
 	if err != nil {
 		return nil, fmt.Errorf("%v, or use -sample", err)
 	}

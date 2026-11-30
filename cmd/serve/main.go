@@ -10,6 +10,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
 	"net/http"
@@ -34,8 +35,8 @@ func main() {
 	ngp.LoadDotEnv(".env")
 
 	var lv *live
-	if *useLive && os.Getenv("LM_CLIENT_ID") != "" {
-		c, err := ngp.New(os.Getenv("LM_CLIENT_ID"), os.Getenv("LM_CLIENT_SECRET"), os.Getenv("LM_ENV"))
+	if lmID := ngp.Secret("LM_CLIENT_ID"); *useLive && lmID != "" {
+		c, err := ngp.New(lmID, ngp.Secret("LM_CLIENT_SECRET"), os.Getenv("LM_ENV"))
 		if err == nil {
 			lv, err = newLive(c, *cache, *maxAge, "laga kraft")
 		}
@@ -47,11 +48,25 @@ func main() {
 		log.Printf("plans: static files in %s/data/plans (set LM_CLIENT_ID and LM_CLIENT_SECRET for all of Sweden)", *dir)
 	}
 
+	ai, err := newAIHandlerFromEnv(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	if ai.asker != nil {
+		log.Printf("ai: Gemini assistant enabled")
+	} else {
+		log.Printf("ai: rule-based fallback only (set GEMINI_API_KEY or GEMINI_API_KEY_FILE to enable Gemini)")
+	}
+
 	if *build {
 		if err := Build(*dir); err != nil {
 			log.Fatal(err)
 		}
 	}
+
+	http.HandleFunc("/api/ai/status", ai.handleStatus)
+	http.HandleFunc("/api/ask", ai.handleAsk)
+	http.HandleFunc("/api/ask/stream", ai.handleAskStream)
 
 	fs := http.FileServer(http.Dir(*dir))
 	http.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
