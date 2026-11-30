@@ -158,6 +158,7 @@ details.card[open] summary h3::after { content: " ▾"; }
 .reg details:not([open]) summary .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .reg details[open] summary { font-weight: 600; }
 .reg .plain { margin: 0 0 6px; }
+.reg .reg-ask { margin: 0 0 8px; }
 .reg q { display: block; padding: 0 0 8px; color: var(--muted); quotes: "“" "”"; }
 .reg-group details.more > summary { cursor: pointer; list-style: none; color: var(--muted); font-size: 12px; padding: 2px 0 10px; }
 .reg-group details.more > summary::-webkit-details-marker { display: none; }

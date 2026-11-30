@@ -63,7 +63,8 @@
 {{define "reg"}}<li class="reg kind-{{if .Kind}}{{.Kind}}{{else}}manual{{end}}{{if .AtModel}} at-model{{end}}">
   <details><summary>{{if .Code}}<span class="chip">{{.Code}}</span>{{end}}<span class="s">{{.Short}}</span>{{if gt .Count 1}}<span class="muted n">×{{.Count}}</span>{{end}}</summary>
   {{if and .Plain (ne .Plain .Short)}}<p class="small plain">{{.Plain}}</p>{{end}}
-  {{if ne .Short .Text}}<q class="small">{{.Text}}</q>{{end}}</details>
+  {{if ne .Short .Text}}<q class="small">{{.Text}}</q>{{end}}
+  <p class="reg-ask"><button type="button" class="ask-issue" data-ask-prompt="{{.Ask}}" title="{{t "Ask AI what this regulation means"}}">{{t "Ask AI"}}</button></p></details>
 </li>{{end}}
 
 {{define "model"}}

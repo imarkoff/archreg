@@ -250,8 +250,9 @@ func (a *App) selectedResult() *rules.Result {
 
 type regRow struct {
 	Code, Plain, Short, Text, Kind string
-	Count                          int  // identical regulations merged into this row
-	AtModel                        bool // its area overlaps the placed model
+	Ask                            string // pre-filled question for its "Ask AI" button
+	Count                          int    // identical regulations merged into this row
+	AtModel                        bool   // its area overlaps the placed model
 }
 
 type regGroup struct {
@@ -305,7 +306,7 @@ func (a *App) regGroups(p *rules.Plan) []regGroup {
 			continue
 		}
 		index[key] = len(g.Rows)
-		g.Rows = append(g.Rows, regRow{Code: code, Plain: plain, Short: short, Text: r.Text, Kind: kind, Count: 1, AtModel: at})
+		g.Rows = append(g.Rows, regRow{Code: code, Plain: plain, Short: short, Text: r.Text, Kind: kind, Count: 1, AtModel: at, Ask: regAskPrompt(p.ID, code, r.Text, a.Lang)})
 		if at {
 			g.AtModel++
 		}
@@ -448,4 +449,18 @@ func num(v any) string {
 		return "–"
 	}
 	return fmt.Sprint(v)
+}
+
+// regAskPrompt asks the AI to explain a plan regulation, quoting the
+// (usually Swedish) text so the answer is about exactly that wording.
+func regAskPrompt(planID, code, text string, l i18n.Lang) string {
+	q := []rune(strings.Join(strings.Fields(text), " "))
+	if len(q) > 1200 {
+		q = append(q[:1200], '…')
+	}
+	quote := "“" + string(q) + "”"
+	if code != "" {
+		quote = code + ": " + quote
+	}
+	return l.F("What does this regulation in detaljplan %s mean in plain language, and how does it affect my building? %s", planID, quote)
 }
