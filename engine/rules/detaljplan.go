@@ -291,13 +291,17 @@ func (c *planContext) height(id, title string, reg PlanRegulation, h *float64, w
 		return c.result(id, title, reg, Missing, trf("The model has no %s.", what))
 	}
 	v := *h
-	if isAbsoluteHeight(reg) {
-		if c.model.BaseElevation == nil {
-			return c.result(id, title, reg, Missing, tr("This limit is measured above sea level (nollplanet, RH 2000), but the model has no ground elevation. Enter the site's ground level."))
-		}
-		v += *c.model.BaseElevation
+	if !isAbsoluteHeight(reg) {
+		return c.compare(id, title, reg, v, "m", capitalize(what), false)
 	}
-	return c.compare(id, title, reg, v, "m", capitalize(what), false)
+	if c.model.BaseElevation == nil {
+		r := c.result(id, title, reg, Missing, tr("This limit is measured above sea level (nollplanet, RH 2000), but the model has no ground elevation. Enter the site's ground level."))
+		r.ReviewInput = "baseElevation"
+		return r
+	}
+	r := c.compare(id, title, reg, v+*c.model.BaseElevation, "m", capitalize(what), false)
+	r.ReviewInput = "baseElevation"
+	return r
 }
 
 func (c *planContext) buildingHeight(id, title string, reg PlanRegulation) Result {
@@ -318,10 +322,14 @@ func (c *planContext) buildingHeight(id, title string, reg PlanRegulation) Resul
 func (c *planContext) areaLimit(id, title string, reg PlanRegulation, a float64, what string, approx bool) Result {
 	if isPercent(reg) {
 		if c.plan.Property == nil || c.plan.Property.Area == nil {
-			return c.result(id, title, reg, Missing, tr("This limit is a share of the property (fastighet) area, which isn't known. Enter the property area."))
+			r := c.result(id, title, reg, Missing, tr("This limit is a share of the property (fastighet) area, which isn't known. Enter the property area."))
+			r.ReviewInput = "propertyArea"
+			return r
 		}
 		pct := 100 * a / *c.plan.Property.Area
-		return c.compare(id, title, reg, pct, "%", trf("%s as share of the property", capitalize(what)), approx)
+		r := c.compare(id, title, reg, pct, "%", trf("%s as share of the property", capitalize(what)), approx)
+		r.ReviewInput = "propertyArea"
+		return r
 	}
 	return c.compare(id, title, reg, a, "m²", capitalize(what), approx)
 }

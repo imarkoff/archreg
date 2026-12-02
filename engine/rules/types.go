@@ -137,6 +137,7 @@ type Result struct {
 	Text         string   `json:"text,omitempty"`         // the regulation text, quoted
 	Draft        bool     `json:"draft,omitempty"`        // rule values not verified against the regulation text
 	RegulationID string   `json:"regulationId,omitempty"` // plan regulation the result comes from
+	ReviewInput  string   `json:"reviewInput,omitempty"`  // a specific input needed for applicability or supplied by the site
 }
 
 // Output of Check.

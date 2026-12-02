@@ -35,7 +35,7 @@ func newTestApp(t *testing.T) *App {
 func TestFlow(t *testing.T) {
 	a := newTestApp(t)
 	v := a.Init()
-	if !strings.Contains(v.Panel, "Pick a site") || !strings.Contains(v.Panel, `class="rail"`) {
+	if !strings.Contains(v.Panel, "Pick a site") || !strings.Contains(v.Navigation, `class="rail"`) {
 		t.Fatalf("start panel: %s", v.Panel)
 	}
 
@@ -69,7 +69,7 @@ func TestFlow(t *testing.T) {
 	// Issues: worst first, one row per rule. The three failing escape
 	// windows are one row with a figure, not three sentences.
 	v = a.Action("tab", "results", "")
-	for _, want := range []string{"7 to fix", "Must fix", "Escape window <span class=\"muted\">×3</span>",
+	for _, want := range []string{"<strong>7</strong><span>Needs revision</span>", "Must fix", "Escape window <span class=\"muted\">×3</span>",
 		"1.1 m · needs ≥ 1.5 m", "Entrance door width", "Room height <span class=\"muted\">×3</span>",
 		"Child safety, low windows", "Safety glass, low windows", "Ask AI", "Check by hand", "Passed"} {
 		if !strings.Contains(v.Panel, want) {
@@ -158,7 +158,12 @@ func TestPlacementOnMap(t *testing.T) {
 		t.Errorf("model not centred on the pin: %v", p.Origin)
 	}
 	state := func(v *View) string {
-		return v.Map.Footprint["features"].([]map[string]any)[0]["properties"].(map[string]any)["state"].(string)
+		footprint := v.Map.Footprint["features"].([]map[string]any)[0]
+		s := footprint["properties"].(map[string]any)["state"].(string)
+		if v.Map.PlacementStatus == nil || v.Map.PlacementStatus.State != s {
+			t.Fatalf("placement status disagrees with footprint: %v, %q", v.Map.PlacementStatus, s)
+		}
+		return s
 	}
 	if s := state(v); s != "ok" {
 		t.Errorf("clear site: state %q", s)
@@ -167,6 +172,33 @@ func TestPlacementOnMap(t *testing.T) {
 	v = a.MoveModel(18.0819, 59.34255)
 	if s := state(v); s != "conflict" {
 		t.Errorf("on prickmark: state %q", s)
+	}
+	v = a.MoveModel(18.084, 59.3420)
+	if s := state(v); s != "conflict" || a.plan().ID != "EXEMPEL-2023/01" {
+		t.Errorf("outside selected plan: state %q, plan %v", s, a.plan())
+	}
+	if s := state(a.MoveModel(18.0818, 59.3420)); s != "ok" {
+		t.Errorf("back inside the selected plan: state %q", s)
+	}
+}
+
+func TestUploadBeforeChoosingSite(t *testing.T) {
+	a := newTestApp(t)
+	a.Init()
+	raw, positions := ingest.Sample()
+	rawJSON, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := a.LoadModel(rawJSON, positions)
+	if v.Tab != "model" || v.Map.Place != nil || v.Report == nil || !strings.Contains(v.Panel, "Pick a site on the map to place it.") {
+		t.Fatal("unplaced upload should keep the model controls available")
+	}
+	v = a.DropPin(18.0941, 59.3460)
+	plan := a.plan()
+	if v.Tab != "model" || v.Map.Place == nil || len(v.Map.FlyTo) != 3 ||
+		v.Map.PlacementStatus == nil || v.Map.PlacementStatus.State != "unsure" || plan == nil || !plan.PDFOnly {
+		t.Fatalf("PDF-only site should stay on Model with inconclusive placement: %v", v.Map.PlacementStatus)
 	}
 }
 
@@ -211,7 +243,7 @@ func TestSwedish(t *testing.T) {
 	a.LoadModel(rj, pos)
 
 	v := a.Action("tab", "results", "")
-	for _, want := range []string{"7 att åtgärda", "Måste åtgärdas", "Utrymningsfönster", "krav ≥ 1,5 m", "Vändzon i badrum", "Rumshöjd", "Kontrollera för hand", "Godkänt", "BFS 2024:12", "Fråga AI"} {
+	for _, want := range []string{"<strong>7</strong><span>Behöver åtgärdas</span>", "Måste åtgärdas", "Utrymningsfönster", "krav ≥ 1,5 m", "Vändzon i badrum", "Rumshöjd", "Kontrollera för hand", "Godkänt", "BFS 2024:12", "Fråga AI"} {
 		if !strings.Contains(v.Panel, want) {
 			t.Errorf("issues lack %q", want)
 		}
@@ -232,11 +264,11 @@ func TestSwedish(t *testing.T) {
 		t.Errorf("explanation not Swedish:\n%s", v.Panel)
 	}
 	v = a.Action("tab", "site", "")
-	if !strings.Contains(v.Panel, "Nockhöjd ≤ 16 m") || !strings.Contains(v.Panel, "Ej byggnad (prickmark)") || !strings.Contains(v.Panel, ">Plats<") {
+	if !strings.Contains(v.Panel, "Nockhöjd ≤ 16 m") || !strings.Contains(v.Panel, "Ej byggnad (prickmark)") || !strings.Contains(v.Navigation, ">Plats<") {
 		t.Errorf("site panel not Swedish:\n%s", v.Panel)
 	}
 	v = a.Action("tab", "model", "")
-	if !strings.Contains(v.Panel, "Projektuppgifter") || !strings.Contains(v.Panel, "Återställ till nålen") || !strings.Contains(v.Panel, ">sovrum<") {
+	if !strings.Contains(v.Panel, "Modellinnehåll") || !strings.Contains(v.Panel, "Uppskattad höjd") || !strings.Contains(v.Panel, "sovrum") {
 		t.Errorf("model panel not Swedish")
 	}
 	v = a.Action("ask", "vad betyder e1?", "")
@@ -245,7 +277,7 @@ func TestSwedish(t *testing.T) {
 	}
 	// And back.
 	v = a.Action("lang", "en", "")
-	if !strings.Contains(v.Panel, "Project details") || v.Lang != "en" {
+	if !strings.Contains(v.Panel, "Model inventory") || v.Lang != "en" {
 		t.Error("switching back to English")
 	}
 }
@@ -350,7 +382,7 @@ func TestRenderMarkdownAndPrepareFinish(t *testing.T) {
 	}
 }
 
-func TestPropertyAreaProjectOpenAndUseTranslation(t *testing.T) {
+func TestPropertyAreaReviewAndUseTranslation(t *testing.T) {
 	a := newTestApp(t)
 	a.Init()
 	// Plan 2 (EXEMPEL-1985/07) has BK "Bostäder och kontor" and 40 % property area limit.
@@ -363,27 +395,43 @@ func TestPropertyAreaProjectOpenAndUseTranslation(t *testing.T) {
 	rj, _ := json.Marshal(raw)
 	a.LoadModel(rj, pos)
 	v = a.Action("tab", "model", "")
-	if !strings.Contains(v.Panel, `id="project-details" open`) {
-		t.Fatalf("expected Project details open initially")
+	if strings.Contains(v.Panel, "Project details") || !strings.Contains(v.Panel, "Model inventory") {
+		t.Fatal("model should show the inventory")
 	}
 
-	// Filling in apartments + bikeParking leaves other fields blank; Project details stays open.
-	a.Action("apartments", "12", "")
-	v = a.Action("bikeParking", "40", "")
-	if !strings.Contains(v.Panel, `id="project-details" open`) {
-		t.Fatalf("Project details collapsed while fields still blank")
+	v = selectCheck(t, a, "dp.byggnadsarea")
+	if !strings.Contains(v.Panel, `data-check-input="propertyArea:"`) || strings.Contains(v.Panel, `data-check-input="apartments:"`) {
+		t.Fatal("property-area finding should only expose the applicable site input")
 	}
 
 	// Entering propertyArea 600 m² makes ~310 / 600 = 51.66% > 40% (approx manual check).
-	a.Action("propertyArea", "600", "")
-	v = a.Action("tab", "results", "")
+	v = a.Action("correct-input", "600", "propertyArea:")
 	if !strings.Contains(v.Panel, "51.66 % · max 40 %") {
 		t.Fatalf("expected 51.66%% vs 40%% result after entering propertyArea, got:\n%s", v.Panel)
 	}
 	// Entering propertyArea 1000 m² makes ~31% <= 40% pass.
-	a.Action("propertyArea", "1000", "")
-	v = a.Action("tab", "results", "")
+	v = a.Action("correct-input", "1000", "propertyArea:")
 	if !strings.Contains(v.Panel, "31 % · max 40 %") {
 		t.Fatalf("expected 31%% vs 40%% result after entering propertyArea 1000, got:\n%s", v.Panel)
 	}
+	a.MoveModel(18.0807, 59.3378)
+	if a.Project.PropertyArea == nil || *a.Project.PropertyArea != 1000 {
+		t.Fatal("moving the model should keep the selected site's facts")
+	}
+	a.DropPin(18.0818, 59.3420)
+	if a.Project.PropertyArea != nil {
+		t.Fatal("a different selected site should clear its predecessor's property area")
+	}
+}
+
+func selectCheck(t *testing.T, a *App, id string) *View {
+	t.Helper()
+	a.Action("tab", "results", "")
+	for i, r := range a.Output.Results {
+		if r.RuleID == id {
+			return a.Action("select", itoa(i), "")
+		}
+	}
+	t.Fatalf("check %s not found", id)
+	return nil
 }

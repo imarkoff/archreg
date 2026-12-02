@@ -49,7 +49,9 @@ func (b *Building) Model(p *Placement, building rules.Element, baseElevation *fl
 	}
 	th, rh, st := b.TotalHeight, b.RidgeHeight, b.Storeys
 	m.TotalHeight, m.RidgeHeight, m.Storeys = &th, &rh, &st
-	m.Building["elevators"] = float64(b.Elevators)
+	if b.Elevators > 0 || b.Source == "sample" {
+		m.Building["elevators"] = float64(b.Elevators)
+	}
 	for k, v := range building {
 		m.Building[k] = v
 	}

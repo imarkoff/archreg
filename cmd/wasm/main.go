@@ -96,9 +96,10 @@ func main() {
 		rateLimited := len(args) > 3 && args[3].Type() == js.TypeBoolean && args[3].Bool()
 		return promise(func() (any, error) { return viewJSON(a.FinishAsk(q, ans, isAI, rateLimited)) })
 	}))
-	// loadModel(rawJSON: string, positions: Uint8Array view of a Float32Array)
+	// loadModel(rawJSON: string, positions: Uint8Array, savedStateJSON?: string)
 	api.Set("loadModel", js.FuncOf(func(this js.Value, args []js.Value) any {
 		raw := []byte(args[0].String())
+		state := str(args, 2)
 		buf := make([]byte, args[1].Get("byteLength").Int())
 		js.CopyBytesToGo(buf, args[1])
 		return promise(func() (any, error) {
@@ -106,7 +107,20 @@ func main() {
 			for i := range pos {
 				pos[i] = math.Float32frombits(binary.LittleEndian.Uint32(buf[i*4:]))
 			}
+			if state != "" {
+				return viewJSON(a.RestoreModel(raw, pos, []byte(state)))
+			}
 			return viewJSON(a.LoadModel(raw, pos))
+		})
+	}))
+	api.Set("restoreWorkspace", js.FuncOf(func(this js.Value, args []js.Value) any {
+		state := str(args, 0)
+		return promise(func() (any, error) {
+			view, err := a.RestoreWorkspace([]byte(state))
+			if err != nil {
+				return nil, err
+			}
+			return viewJSON(view)
 		})
 	}))
 	// sample() → {raw: string, positions: Uint8Array}

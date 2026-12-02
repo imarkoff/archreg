@@ -277,13 +277,13 @@ func (a *App) buildAIContext() *aiContext {
 			RidgeHeight:   math.Round(a.Building.RidgeHeight*100) / 100,
 			FootprintArea: math.Round(geo.Area(a.Building.Footprint)*10) / 10,
 			Placed:        a.Placement != nil,
-			Project:       a.Project,
+			Project:       a.effectiveProject(),
 			RoomCount:     len(a.Building.Rooms),
 			WindowCount:   len(a.Building.Windows),
 			DoorCount:     len(a.Building.Doors),
-			Rooms:         capElements(a.Building.Rooms, 25),
-			Windows:       capElements(a.Building.Windows, 25),
-			Doors:         capElements(a.Building.Doors, 25),
+			Rooms:         capElements(a.effectiveParts(a.Building.Rooms), 25),
+			Windows:       capElements(a.effectiveParts(a.Building.Windows), 25),
+			Doors:         capElements(a.effectiveParts(a.Building.Doors), 25),
 		}
 		if a.Placement != nil {
 			ab.RotationDeg = a.Placement.RotationDeg
@@ -356,11 +356,11 @@ var glossary = []struct {
 	{regexp.MustCompile(`(?i)\bbta\b|bruttoarea`), "Bruttoarea (BTA) is the total floor area of all storeys measured to the outside of the walls."},
 	{regexp.MustCompile(`(?i)laga kraft`), "Laga kraft means the plan is legally binding: it can no longer be appealed."},
 	{regexp.MustCompile(`(?i)detaljplan`), "A detaljplan is the municipality's legally binding plan for an area: what may be built, where, how high and for what use."},
-	{regexp.MustCompile(`(?i)utrymning|escape`), "An escape window (fönster för utrymning, BFS 2024:7 2 kap. 26 §) must have a free opening at least 0.50 m wide and 0.60 m high, width + height at least 1.50 m, and its lower edge at most 1.20 m above the floor. Mark escape windows under Model › Windows."},
+	{regexp.MustCompile(`(?i)utrymning|escape`), "An escape window (fönster för utrymning, BFS 2024:7 2 kap. 26 §) must have a free opening at least 0.50 m wide and 0.60 m high, width + height at least 1.50 m, and its lower edge at most 1.20 m above the floor. Review the window classification in the escape-window check."},
 	{regexp.MustCompile(`(?i)dagsljus|daylight`), "Dwellings need a daylight factor of at least 1.0 % for at least half the area of rooms where people stay more than briefly (BFS 2024:8 4 kap. 1 §). That needs a daylight calculation."},
 	{regexp.MustCompile(`(?i)rumshöjd|ceiling|takhöjd`), "The new rules (BFS 2024:8 5 kap. 1 §) don't give a number for room height: it must be 'sufficient'. The app compares with the old BBR value of 2.40 m as a reference only."},
 	{regexp.MustCompile(`(?i)hiss|elevator|lift`), "BFS 2024:12 2 kap. 2 §: if a communication space has a level difference of more than 1 m there must be a lift. Buildings with more than ten storeys need more than one."},
-	{regexp.MustCompile(`(?i)cykel|bike|bicycle`), "Since 1 July 2026 (BFS 2026:4), an apartment building needs at least two bicycle parking spaces per apartment. Enter the numbers under Model › Project details."},
+	{regexp.MustCompile(`(?i)cykel|bike|bicycle`), "Since 1 July 2026 (BFS 2026:4), an apartment building needs at least two bicycle parking spaces per apartment. Open the bicycle parking result and choose Review inputs to enter the counts."},
 	{regexp.MustCompile(`(?i)ladd|charg`), "BFS 2026:4: apartment buildings with more than 3 car parking spaces need at least one charging point plus cabling for half the spaces; non-residential buildings with more than 5 need one charging point per five spaces."},
 	{regexp.MustCompile(`(?i)energi|energy`), "Energy rules are in BFS 2026:9 (from 1 October 2026, replacing BBR chapter 9). They need an energy calculation, so the app marks them as 'check manually'."},
 }

@@ -1,0 +1,58 @@
+{{define "model-inventory"}}
+<section class="model-inventory">
+  <h3>{{t "Model inventory"}}</h3>
+  {{if .Facts}}<dl class="inventory-properties">{{range .Facts}}{{template "inventory-fact" .}}{{end}}</dl>{{end}}
+  {{range .Groups}}
+    <details class="card inventory-group" id="inventory-{{.Key}}">
+      <summary><h3>{{.Title}} <span class="muted small">{{if .Items}}{{len .Items}}{{else}}{{t "None detected"}}{{end}}</span></h3></summary>
+      {{if .Items}}
+        <ul class="inventory-items">
+          {{range .Items}}
+          <li>
+            <b>{{.Name}}</b>
+            {{if or .Context .NoPreview}}<p class="muted small">{{.Context}}{{if and .Context .NoPreview}} · {{end}}{{if .NoPreview}}{{t "No preview geometry"}}{{end}}</p>{{end}}
+            {{if .Properties}}<dl class="inventory-properties">{{range .Properties}}{{template "inventory-fact" .}}{{end}}</dl>{{end}}
+          </li>
+          {{end}}
+        </ul>
+      {{else}}
+        <p class="muted small">{{t "No items were detected in this export."}}</p>
+      {{end}}
+    </details>
+  {{end}}
+</section>
+{{end}}
+
+{{define "inventory-fact"}}
+<div>
+  <dt>{{.Label}}</dt>
+  <dd>{{.Display}}{{if .Source}} <span class="muted small">· {{.Source}}</span>{{end}}
+    {{if .Corrected}}<span class="muted small"> · {{t "Original value"}} {{.Original}}</span>{{end}}
+  </dd>
+</div>
+{{end}}
+
+{{define "check-inputs"}}
+<details class="check-inputs" data-keep="inputs|{{.R.RuleID}}|{{.R.RegulationID}}">
+  <summary>{{t "Review inputs"}}</summary>
+  {{range $input := .Inputs}}
+  <form class="check-input" data-check-input="{{.ID}}">
+    {{if .Target}}<p class="muted small">{{.Target}}</p>{{end}}
+    <label class="field">
+      <span>{{.Label}}{{if .Unit}} ({{.Unit}}){{end}}</span>
+      {{if .Options}}
+        <select name="value" required>
+          <option value="">{{t "Choose a value"}}</option>
+          {{range .Options}}<option value="{{.Value}}" {{if eq .Value $input.Value}}selected{{end}}>{{.Label}}</option>{{end}}
+        </select>
+      {{else}}
+        <input name="value" inputmode="decimal" value="{{.Value}}" required>
+      {{end}}
+    </label>
+    <p class="small muted">{{.Display}}{{if .Source}} · {{.Source}}{{end}}{{if .Corrected}} · {{t "Original value"}} {{.Original}}{{end}}</p>
+    <button type="submit">{{t "Save value"}}</button>
+    {{if .Corrected}} <button type="submit" value="reset" formnovalidate>{{t "Reset correction"}}</button>{{end}}
+  </form>
+  {{end}}
+</details>
+{{end}}

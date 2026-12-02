@@ -8,7 +8,8 @@ import "fmt"
 // window that's too small, a low ceiling, a narrow entrance door and no lift.
 func Sample() (Raw, []float32) {
 	var pos []float32
-	raw := Raw{Source: "sample", FileName: "Exempelhus (sample)", UnitScale: 1, GeomScale: 1}
+	raw := Raw{Source: "sample", FileName: "Exempelhus (sample)", BuildingName: "Exempelhus", UnitScale: 1, GeomScale: 1}
+	raw.BuildingFacts = map[string]any{"use": "apartments"}
 	add := func(id, kind, name string, min, max [3]float64, attrs map[string]any, storey string) {
 		off := len(pos)
 		pos = append(pos, box(min, max)...)

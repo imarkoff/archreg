@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"github.com/martin/archreg/engine/i18n"
+	"slices"
 	"strings"
 
 	"github.com/martin/archreg/engine/rules"
@@ -23,10 +24,11 @@ type issue struct {
 	Count     int    // elements affected; shown as ×N when > 1
 	Tag       string // "Plan" or the regulation, "BFS 2024:12"
 	Selected  bool
-	AskPrompt string         // pre-filled prompt for the "Ask AI" button on the card
-	R         rules.Result   // first result: quote, source, draft flag
-	Members   []issueMember  // each element with its own figure
-	List      bool           // show Members as a list (several elements with figures)
+	AskPrompt string        // pre-filled prompt for the "Ask AI" button on the card
+	R         rules.Result  // first result: quote, source, draft flag
+	Members   []issueMember // each element with its own figure
+	List      bool          // show Members as a list (several elements with figures)
+	Inputs    []reviewInput
 	results   []rules.Result // all results in the row
 }
 
@@ -115,6 +117,9 @@ func (a *App) issues() []issueSection {
 		}
 		is.List = len(distinct) > 1
 		is.AskPrompt = buildIssuePrompt(is, a.Lang)
+		if is.Selected && a.Tab == "results" {
+			is.Inputs = a.reviewInputs(is.results)
+		}
 	}
 
 	sections := []issueSection{
@@ -151,6 +156,25 @@ func (a *App) selectedIssue() []rules.Result {
 		}
 	}
 	return out
+}
+
+func (a *App) keepSelectedResult(previous *rules.Result) {
+	a.Selected = -1
+	if previous == nil {
+		return
+	}
+	for i, result := range a.Output.Results {
+		if result.RuleID != previous.RuleID || result.RegulationID != previous.RegulationID {
+			continue
+		}
+		if a.Selected < 0 {
+			a.Selected = i
+		}
+		if len(previous.Elements) == 0 || slices.ContainsFunc(previous.Elements, func(id string) bool { return slices.Contains(result.Elements, id) }) {
+			a.Selected = i
+			return
+		}
+	}
 }
 
 // metric is the one figure that matters: "1.2 m · needs ≥ 1.3 m".
@@ -196,13 +220,12 @@ func metricEN(r rules.Result, l i18n.Lang) string {
 // missingHint says where to supply what a check lacks.
 func missingHint(r rules.Result, l i18n.Lang) string {
 	switch {
-	case strings.Contains(r.Message, "RH 2000"),
-		(r.RuleID == "dp.byggnadsarea" || r.RuleID == "dp.bruttoarea") && strings.Contains(r.Message, "fastighet"):
-		return l.T("Add it in Model › Project details")
+	case r.ReviewInput != "":
+		return l.T("Review inputs for this check")
 	case r.Group == rules.GroupPlan:
 		return l.T("Needs the building's outline or height in the model")
-	case len(r.Elements) == 1 && r.Elements[0] == "building", strings.Contains(r.Message, l.T("Project details")):
-		return l.T("Add it in Model › Project details")
+	case len(r.Elements) == 1 && r.Elements[0] == "building":
+		return l.T("Review inputs for this check")
 	}
 	return l.T("Not in the model export")
 }

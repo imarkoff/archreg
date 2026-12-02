@@ -19,8 +19,10 @@ import (
 
 // Raw is what a loader sends.
 type Raw struct {
-	Source   string `json:"source"` // "ifc", "3dm", "sample"
-	FileName string `json:"fileName"`
+	Source        string        `json:"source"` // "ifc", "3dm", "sample"
+	FileName      string        `json:"fileName"`
+	BuildingName  string        `json:"buildingName,omitempty"`
+	BuildingFacts rules.Element `json:"buildingFacts,omitempty"`
 	// YUp: positions are three.js world coordinates (x, y up, z towards the
 	// viewer = south). web-ifc produces these. Otherwise x east, y north, z up.
 	YUp bool `json:"yUp"`
@@ -39,19 +41,37 @@ type Raw struct {
 // RawElement is one element. Off/Len index triangle soup positions
 // (9 floats per triangle) in the shared positions buffer.
 type RawElement struct {
-	ID         string         `json:"id"`
-	Kind       string         `json:"kind"` // space, window, door, storey, roof, slab, wall, transport, site, other
-	IfcType    string         `json:"ifcType,omitempty"`
-	Name       string         `json:"name,omitempty"`
-	LongName   string         `json:"longName,omitempty"`
-	Layer      string         `json:"layer,omitempty"`
-	Storey     string         `json:"storey,omitempty"`
-	Attrs      map[string]any `json:"attrs,omitempty"`
-	Off        int            `json:"off"`
-	Len        int            `json:"len"`
-	BBox       []float64      `json:"bbox,omitempty"` // minx,miny,minz,maxx,maxy,maxz (3dm), model units
-	Predefined string         `json:"predefined,omitempty"`
-	ObjectType string         `json:"objectType,omitempty"`
+	ID          string         `json:"id"`
+	Kind        string         `json:"kind"` // space, window, door, storey, roof, slab, wall, transport, site, other
+	IfcType     string         `json:"ifcType,omitempty"`
+	Name        string         `json:"name,omitempty"`
+	LongName    string         `json:"longName,omitempty"`
+	Layer       string         `json:"layer,omitempty"`
+	Storey      string         `json:"storey,omitempty"`
+	Attrs       map[string]any `json:"attrs,omitempty"`
+	Off         int            `json:"off"`
+	Len         int            `json:"len"`
+	BBox        []float64      `json:"bbox,omitempty"` // minx,miny,minz,maxx,maxy,maxz (3dm), model units
+	Predefined  string         `json:"predefined,omitempty"`
+	ObjectType  string         `json:"objectType,omitempty"`
+	Tag         string         `json:"tag,omitempty"`
+	Description string         `json:"description,omitempty"`
+}
+
+// ClassifiedKind uses the IFC class or the Rhino layer classification.
+func (r RawElement) ClassifiedKind(layerKinds map[string]string) string {
+	kind := r.Kind
+	if r.Layer != "" {
+		if override := layerKinds[r.Layer]; override != "" {
+			kind = override
+		} else if kind == "" || kind == "other" {
+			kind = guessLayerKind(r.Layer)
+		}
+	}
+	if kind == "slab" && strings.EqualFold(r.Predefined, "ROOF") {
+		return "roof"
+	}
+	return kind
 }
 
 // MapConversion is IfcMapConversion, for georeferenced IFC files.
@@ -121,15 +141,8 @@ func Build(raw Raw, positions []float32, layerKinds map[string]string) (*Buildin
 	for _, re := range raw.Elements {
 		if re.Layer != "" {
 			layerSet[re.Layer] = true
-			if k, ok := layerKinds[re.Layer]; ok && k != "" {
-				re.Kind = k
-			} else if re.Kind == "" || re.Kind == "other" {
-				re.Kind = guessLayerKind(re.Layer)
-			}
 		}
-		if re.Kind == "slab" && strings.EqualFold(re.Predefined, "ROOF") {
-			re.Kind = "roof"
-		}
+		re.Kind = re.ClassifiedKind(layerKinds)
 		e := &elem{raw: re, min: [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)}, max: [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}}
 		if re.Len > 0 {
 			if re.Off < 0 || re.Off+re.Len > len(positions) || re.Len%9 != 0 {
@@ -271,9 +284,7 @@ func Build(raw Raw, positions []float32, layerKinds map[string]string) (*Buildin
 	for _, e := range els {
 		switch e.raw.Kind {
 		case "space":
-			if r := room(e, raw.UnitScale); r != nil {
-				b.Rooms = append(b.Rooms, r)
-			}
+			b.Rooms = append(b.Rooms, room(e, raw.UnitScale))
 		case "window", "door":
 			el := opening(e, raw.UnitScale, floorTop, ground)
 			if e.raw.Kind == "window" {
@@ -282,7 +293,7 @@ func Build(raw Raw, positions []float32, layerKinds map[string]string) (*Buildin
 				b.Doors = append(b.Doors, el)
 			}
 		case "transport":
-			if p := strings.ToUpper(e.raw.Predefined); p == "" || p == "ELEVATOR" || p == "NOTDEFINED" || p == "USERDEFINED" {
+			if strings.EqualFold(e.raw.Predefined, "ELEVATOR") {
 				b.Elevators++
 			}
 		}
@@ -352,27 +363,24 @@ func (e *elem) floorArea() float64 {
 }
 
 func room(e *elem, unit float64) rules.Element {
-	if e.empty() {
-		return nil
-	}
 	name := firstNonEmpty(e.raw.LongName, e.raw.Name, e.raw.ID)
 	r := rules.Element{
 		"id":   e.raw.ID,
 		"name": name,
 		"type": RoomType(e.raw.LongName + " " + e.raw.Name + " " + e.raw.ObjectType),
 	}
-	area := e.floorArea()
+	if !e.empty() {
+		r["area"] = round(e.floorArea(), 2)
+		r["ceilingHeight"] = round(e.max[2]-e.min[2], 2)
+		r["minDimension"] = round(geo.MinWidth(e.xy()), 2)
+		r["floorZ"] = round(e.min[2], 2)
+	}
 	if v, ok := num(e.raw.Attrs, "NetFloorArea"); ok && v > 0 {
-		area = v // quantity sets are in m² already
+		r["area"] = round(v, 2) // quantity sets are in m² already
 	}
-	r["area"] = round(area, 2)
-	h := e.max[2] - e.min[2]
 	if v, ok := num(e.raw.Attrs, "FinishCeilingHeight"); ok && v > 0 {
-		h = v * unit
+		r["ceilingHeight"] = round(v*unit, 2)
 	}
-	r["ceilingHeight"] = round(h, 2)
-	r["minDimension"] = round(geo.MinWidth(e.xy()), 2)
-	r["floorZ"] = round(e.min[2], 2)
 	return r
 }
 
@@ -409,6 +417,13 @@ func opening(e *elem, unit float64, floorTop map[string]float64, ground float64)
 	for _, k := range []string{"ClearWidth", "FriBredd"} {
 		if v, ok := num(e.raw.Attrs, k); ok && v > 0 {
 			el["clearWidth"] = round(v*unit, 3)
+		}
+	}
+	for _, prop := range []struct{ file, check string }{
+		{"ClearHeight", "clearHeight"}, {"OpeningWidth", "openingWidth"}, {"OpeningHeight", "openingHeight"}, {"SillHeight", "sillHeight"},
+	} {
+		if v, ok := num(e.raw.Attrs, prop.file); ok && v >= 0 {
+			el[prop.check] = round(v*unit, 3)
 		}
 	}
 	return el

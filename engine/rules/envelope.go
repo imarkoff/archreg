@@ -54,7 +54,7 @@ func Envelope(p *Plan, baseElevation *float64, l i18n.Lang) ([]EnvelopePart, []s
 		label := l.Dec(fmt.Sprintf("%s %g m", name, v))
 		if isAbsoluteHeight(r) {
 			if baseElevation == nil {
-				notes = append(notes, l.F("“%s” is measured above sea level. Enter the ground level (Model › Project details) to see it in 3D.", r.Text))
+				notes = append(notes, l.F("“%s” is measured above sea level. Review the ground level in Regulation checks to see it in 3D.", r.Text))
 				continue
 			}
 			label = l.F("%s +%g m above sea level (%g m above your ground)", name, v, v-*baseElevation)
