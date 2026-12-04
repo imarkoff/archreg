@@ -10,34 +10,52 @@ Built as a project in a human–computer interaction course.
 
 ---
 
-## Design
+## The interface
 
-### 1. Start: pick a site
+The app is one screen. The header holds the three sections (**Site**, **Model**, **Regulation checks**, with a badge counting failures), *Upload model* and the SV | EN switch. Below it are the section's panel and the map.
+
+### Site
+
+![Start screen: curated test sites on the left, map of Östermalm with the sample plan outlined](docs/images/ui-1-start.png)
+
+Click the map, use *Search site* (address, place, WGS84 or SWEREF 99 TM coordinates), or start with one of the curated Stockholm test sites.
+
+![Valhallavägen 201 selected: plan summary and regulation groups on the left, plan zones on the map](docs/images/ui-2-site.png)
+
+The panel shows the address, plan ID, the year it gained legal force, a link to the plan document and a short summary. The regulations are grouped by topic (*Land use*, *Where you can build*, *Height and size*, *Design and materials*). Groups that apply where your building stands open automatically and are marked *n at your building*. Each regulation expands to a plain-language reading, the original Swedish text and a **More** button. The map draws the plan area, prickmark (red), korsmark (orange) and the named height zones, and the chips below the panel ask the Regulation Guide to summarise or explain them.
+
+### Model
+
+![Model section: estimated height and footprint, model inventory, building outline placed on the plan](docs/images/ui-3-model.png)
+
+*Upload model* (enabled once a site is picked) takes an `.ifc` or `.3dm` file or the sample building. Once a model is loaded, the button becomes *Upload revision* and *Remove upload* appears next to it. The panel shows the file name and format, estimated height and footprint, and a **model inventory**: building facts (use, apartments, bike/car spaces, EV chargers, lifts, ground level, property area), then storeys, rooms, windows, doors, layers and other components, each with its measurements and where the value came from. Values can be corrected in place, and the original stays visible next to the correction. *Import notes* list anything the reader had to guess.
+
+On the map the outline sits at the pin. Drag it to move it, drag the round handle to rotate it, and use the reset button in the bottom-left corner to put it back on the pin. *3D model* shows the model on its own.
+
+### Regulation checks
+
+![Regulation checks: counters, 3D map with the sample building between preserved neighbours, list of failing checks](docs/images/ui-4-checks.png)
+
+Counters at the top (*Needs revision*, *Missing information*, *Needs manual review*, *Passed*) jump to their section. The map switches to **3D map**: surrounding buildings, the sample sites' preserved neighbours, the plan's height limits as see-through blue volumes, and your model. Each check is one row with a short title, its source (*BFS 2024:12*, *Site & 3D*) and the figure that matters (“1.1 m · needs ≥ 1.5 m”). Selecting it highlights the affected parts in 3D and opens the explanation, the affected elements, **Review inputs** (fix a wrong room type, mark an escape window, enter a clear width) and the regulation text with a link to its source. Every change re-runs the checks.
+
+### Regulation Guide
+
+![Regulation Guide open beside the checks, showing a verified guide for neighbour clearance with fix options and follow-up questions](docs/images/ui-5-guide.png)
+
+Opens on the right from any **More** button or from the suggestion chips (*Summarize site limits*, *Explain site zones*, *Prioritize fixes*, *Explain 3D conflicts*). Answers give the reasoning, design options to fix the problem, the quoted rule and a source link, followed by suggested follow-up questions. You can also type your own question. See [Questions](#questions-regulation-guide).
+
+### History
+
+Each check is saved as a revision in the browser (IndexedDB), with its findings, site, placement and inputs; the results panel shows which one you're on (*Latest · #1*). Once there's more than one, *History* appears in the header. *Report history* reopens an earlier report and its 3D model read-only. *Compare revisions* shows which checks were resolved, are new or changed, and flags when the site, plan, placement, inputs or ruleset differ between the two, so you know the change isn't only from the design.
+
+<details>
+<summary>Original design mockups (HCI course, before the prototype was built)</summary>
 
 ![Start screen with map and empty details panel](docs/images/01-start.png)
-
-- Full map of the city using Lantmäteriet's grey (*nedtonad*) topographic map style.
-- Areas covered by a digital detaljplan are outlined on the map.
-- The right-hand panel invites the user to *drop a pin to see the details*.
-- **Import design** (top right) opens the model import.
-- The input at the bottom (*Start asking…*) lets the user ask questions about the site or the results. The paperclip attaches a model file.
-
-### 2. Pin dropped: site details
-
 ![Map with a pin on Valhallavägen 201 and site info in the panel](docs/images/02-pin-dropped.png)
-
-- Dropping a pin selects the property (fastighet) and the detaljplan that covers it.
-- The panel shows the address (here *Valhallavägen 201*) and the plan's key regulations: allowed use, max height, building area, prickmark, plan ID and date it became legally binding (*laga kraft*).
-
-### 3. Check results: problems with the regulations
-
 ![List of regulation problems next to a preview of the failing window](docs/images/03-regulation-problems.png)
 
-- A list of everything in the model that breaks a rule, for example:
-  - *Window [name in model] too small*
-  - *Bathroom needs to be at least [x] m²*
-  - *Ceiling height needs to be at least [x] m*
-- Selecting a problem shows the failing element (here a window) and the rule text with a link to its source.
+</details>
 
 ---
 
@@ -88,11 +106,12 @@ Every check ends in one of four states:
 
 The app must **never show a pass it can't back up**. When it's unsure, it says so.
 
-### Questions (chat panel)
-The *Start asking…* field lets users ask things like *"Why does my window fail?"* or *"What does e1 mean in this plan?"*.
+### Questions (Regulation Guide)
+The guide answers things like *"Why does my window fail?"* or *"What does e1 mean in this plan?"*. Answers are tried in this order:
 
-- **With `GEMINI_API_KEY` set on the server (`cmd/serve`)**: questions go through `POST /api/ask` on the Go server, which calls Gemini (`gemini-3.5-flash-lite` by default, configurable via `GEMINI_MODEL`, using the Interactions API with `store: false`) grounded in the active site, `detaljplan`, model summary, and rule results.
-- **Without an API key (static hosting or offline)**: the app falls back to the built-in rule-based responder (`engine/app/chat.go`), which explains plan codes, failing checks, and regulation basics directly from the app's data.
+1. **Verified guides** (`engine/app/guidance.go`): hand-written answers for the **More** buttons, the suggestion chips and common follow-ups (e.g. *"Does every bathroom need the 1.30 m turning circle?"*), built from the active plan and check results and cited to the BFS paragraph. They're marked *Verified guide* with a source link.
+2. **Gemini**, when `GEMINI_API_KEY` is set on the server (`cmd/serve`): free questions go through `POST /api/ask`, which calls Gemini (`gemini-3.5-flash-lite` by default, configurable via `GEMINI_MODEL`, Interactions API with `store: false`) grounded in the active site, detaljplan, model summary and rule results. Marked *Grounded in active plan & BFS rules · verify official text*.
+3. **Rule-based fallback** (`engine/app/chat.go`) for static hosting or offline: explains plan codes, failing checks and regulation basics straight from the app's data.
 
 ---
 
@@ -105,17 +124,24 @@ go run ./cmd/serve                 # builds web/wasm/app.wasm, serves http://loc
 go test ./...                      # engine, geometry, ingest and app tests
 ```
 
-Click the map to drop a pin, then **Try the sample building** (or import an IFC / .3dm). The repo ships **10 fictional sample plans** (IDs `EXEMPEL-…`) around Stockholm so it works before you have API access: Östermalm, Gärdet, Södermalm (Hornsgatan), Kungsholmen (Fridhemsplan), Hammarby sjöstad, Vasastan (Odenplan), Liljeholmen, Bromma and Gamla stan. Between them they use every kind of regulation the engine checks: nockhöjd, totalhöjd (also in metres above sea level), byggnadshöjd under the old PBL, byggnadsarea in m² and in %, bruttoarea, storeys, distance to the property boundary, prickmark, korsmark, and a PDF-only plan. Regenerate them with `go run ./cmd/fetch-plans -sample`.
+Pick one of the curated test sites in the Site panel (or click the map), then **Upload model → Try sample** (or import an IFC / .3dm). The repo ships **three fictional sample plans** built on real Stockholm block geometry, with the surrounding buildings modelled in 3D, so it works before you have API access:
+
+| Site | Plan | What it exercises |
+|---|---|---|
+| Valhallavägen Infill Block, Östermalm | `DP-VALHALLA-2023` | Perimeter block with preserved 5–6 storey neighbours, boulevard setback, courtyard korsmark, stepped 16 m / 8.5 m height zones |
+| Hammarby Sjöstad Waterfront, Lugnets Allé | `DP-HAMMARBY-2021` | Mixed use (B/C), waterfront promenade, 26–49 m neighbours, courtyard korsmark |
+| Ulvsunda Garden Block, Bromma | `DP-ULVSUNDA-1999` | Low-rise detached plot: 6.5 m height cap, 180 m² footprint limit, 4.5 m boundary setback |
+
+Regenerate them with `go run ./cmd/fetch-plans -sample`.
 
 Placing the building on the plan:
 
 - The model's outline appears at the pin. **Drag it** to move it and **drag the round handle** next to it to rotate it; every move re-runs the checks.
-- Search for or click another site (more than 150 m away) and the building moves there, keeping its rotation. **Reset to pin** (Model) puts it back on the pin, unrotated.
-- **Language:** Swedish or English (the SV | EN switch in the header; defaults to the browser's language). The app's own text is translated in Go (`engine/i18n`, a Swedish catalogue keyed by the English text; a test checks every string has a translation); building rules carry their Swedish titles in `"sv"` in the rule JSON. Regulation quotes are always the original Swedish.
-- **Ask** is always at the bottom of the left side; answers appear above it and can be folded away.
-- **Issues** lists one row per rule, worst first: *Must fix* and *Missing info* open, *Check by hand* and *Passed* folded. Each row is a short name and the one figure that matters (“1.1 m · needs ≥ 1.5 m”); the full explanation and the regulation text open on click.
+- Search for or click another site (more than 150 m away) and the building moves there, keeping its rotation. **Reset to pin** (the button in the bottom-left corner of the map) puts it back on the pin, unrotated.
 - The outline is **green** when it stands clear (inside the plan, off prickmark and korsmark), **red** when it stands on prickmark or breaks a placement rule, and **orange** when that can't be decided.
-- **3D map** tilts the map and shows existing buildings with OpenStreetMap heights, your model in its real position, and the selected plan's height limits as see-through blue volumes (the plan area minus prickmark/korsmark, raised to the limit). A design that's too tall pokes through. OSM buildings under your model are flattened, since the design replaces them. Heights given "över nollplanet" need the ground level (RH 2000) in the Model tab.
+- **3D map** tilts the map and shows existing buildings with OpenStreetMap heights, the sample sites' preserved neighbours, your model in its real position, and the selected plan's height limits as see-through blue volumes (the plan area minus prickmark/korsmark, raised to the limit). A design that's too tall pokes through. OSM buildings under your model are flattened, since the design replaces them. Heights given "över nollplanet" need the ground level (RH 2000) in the Model inventory.
+- **Language:** Swedish or English (the SV | EN switch in the header; defaults to the browser's language). The app's own text is translated in Go (`engine/i18n`, a Swedish catalogue keyed by the English text; a test checks every string has a translation); building rules carry their Swedish titles in `"sv"` in the rule JSON. Regulation quotes are always the original Swedish. Saved reports keep the language they were made in.
+- **Storage:** the current design, its inputs and every saved revision stay in the browser (IndexedDB). Nothing is uploaded; clearing site data clears the history.
 
 **Real detaljplaner, all of Sweden:** put your Lantmäteriet credentials in `.env` and run the server as usual.
 
@@ -353,12 +379,15 @@ Any key used by code running in the browser can be read by the user: it shows up
 │   ├── geo/              # SWEREF 99 TM ⇄ WGS84, hulls, polygons
 │   ├── plans/            # Plan data store (1 km grid), lookup by point
 │   ├── ngp/              # Lantmäteriet NGP client (detaljplan search, token handling); server-side only
-│   └── app/              # App state, actions, side panel templates, chat
+│   ├── i18n/             # Swedish catalogue for the app's own text
+│   └── app/              # App state, actions, panel templates, inventory and inputs,
+│                         #   revisions, verified guides, chat
 ├── rules/                # Hand-written rule definitions (JSON, embedded in the WASM)
-├── web/                  # index.html, app.js (glue), style.css, data/, wasm/ (built)
+├── web/                  # index.html, app.js (glue), revisions.js (IndexedDB history),
+│                         #   style.css, data/, wasm/ (built)
 ├── Dockerfile            # Multi-arch image (amd64, arm64, arm/v7)
 ├── .github/workflows/    # Test + build + push to Docker Hub
-└── docs/images/          # Design mockups
+└── docs/images/          # Original design mockups
 ```
 
 ---
@@ -366,7 +395,8 @@ Any key used by code running in the browser can be read by the user: it shows up
 ## Known limitations
 
 - Only plans that exist in digital form can be checked automatically.
-- Only areas included in the build pipeline are covered (Stockholm first).
+- Without Lantmäteriet credentials, only the three sample sites (or an area fetched with `cmd/fetch-plans`) are covered. With them, coverage depends on which plans each municipality has delivered digitally.
+- Revision history lives in one browser; it isn't synced between devices.
 - Rule coverage is limited to requirements that can be measured from a model. Many regulations need professional judgement.
 - Results depend on how well the model is built and exported (correct storeys, room types, units).
 - **This is a learning tool, not an official review.** The building permit process (bygglov) at the municipality is what counts.
@@ -375,12 +405,20 @@ Any key used by code running in the browser can be read by the user: it shows up
 
 ## Roadmap
 
-1. **Prototype (HCI course):** Figma/clickable prototype of the three screens, then user tests with architecture students.
-2. **Map + plan lookup:** MapLibre, pin drop, show plan regulations for one municipality.
-3. **Model import:** IFC and `.3dm` loading, placement on the map, 3D view.
-4. **Rules engine v1:** Go → WASM with detaljplan volume checks (height, BYA, prickmark).
-5. **Building regulation checks:** rooms, ceiling heights, windows.
-6. **Later:** live sync from Rhino/Grasshopper (or Speckle), more municipalities, chat answers.
+Done:
+
+- Map, pin drop and address search; live detaljplaner for all of Sweden via Lantmäteriet
+- IFC and `.3dm` import, placement and rotation on the map, 2D/3D map and model views
+- Rules engine (Go → WASM): detaljplan volume checks and BFS 2024–2026 building rules
+- Model inventory with editable inputs, revision history and comparison
+- Regulation Guide: verified guides, Gemini answers, rule-based fallback
+- Swedish and English
+
+Next:
+
+- User tests with architecture students (HCI course)
+- More rules that can be measured from a model; better room/element detection in `.3dm`
+- Live sync from Rhino/Grasshopper (or Speckle)
 
 ---
 
