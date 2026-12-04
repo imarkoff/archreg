@@ -47,24 +47,28 @@ type App struct {
 
 	Tab string
 
-	Pin       *Pin
-	Plans     []*rules.Plan
-	PlanIdx   int
-	Outlines  []*rules.Plan
-	busy      string
-	lastError string
+	Pin         *Pin
+	Plans       []*rules.Plan
+	PlanIdx     int
+	Outlines    []*rules.Plan
+	busy        string
+	lastError   string
+	siteRequest uint64
 
 	// Model.
-	raw        *ingest.Raw
-	positions  []float32
-	Building   *ingest.Building
-	Placement  *ingest.Placement
-	layerKinds map[string]string
-	roomType   map[string]string
-	escape     map[string]bool
-	external   map[string]bool
+	raw           *ingest.Raw
+	positions     []float32
+	Building      *ingest.Building
+	Placement     *ingest.Placement
+	layerKinds    map[string]string
+	roomType      map[string]string
+	escape        map[string]bool
+	external      map[string]bool
+	partOverrides map[string]rules.Element
+	reportSeq     uint64
+	reportDirty   bool
 
-	// Project facts entered by the user.
+	// User-supplied building overrides and site facts.
 	Project Project
 
 	Output   *rules.Output
@@ -81,7 +85,7 @@ type App struct {
 	fitModel bool
 }
 
-// Project facts the model can't tell us.
+// Project contains user-supplied values that take precedence over file or plan data.
 type Project struct {
 	Use            string   // house, apartments, nonResidential
 	Apartments     *float64 // bostadslägenheter
@@ -152,9 +156,8 @@ func (a *App) DropPin(lon, lat float64) *View { return a.dropPin(lon, lat, "") }
 func (a *App) dropPin(lon, lat float64, addr string) *View {
 	e, n := geo.ToSweref(lon, lat)
 	a.mu.Lock()
-	a.Pin = &Pin{Lon: lon, Lat: lat, E: e, N: n, Address: a.Lang.T("Looking up address…")}
-	a.Tab = "site"
-	a.lastError = ""
+	a.siteRequest++
+	request := a.siteRequest
 	a.mu.Unlock()
 
 	ps, err := a.store.At(e, n)
@@ -164,11 +167,20 @@ func (a *App) dropPin(lon, lat float64, addr string) *View {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.Pin == nil || a.Pin.Lon != lon || a.Pin.Lat != lat {
+	if request != a.siteRequest {
 		return a.view() // a newer pin replaced this one
 	}
-	a.Pin.Address = addr
+	oldPlan := a.plan()
+	samePin := a.Pin != nil && a.Pin.Lon == lon && a.Pin.Lat == lat
+	a.Pin = &Pin{Lon: lon, Lat: lat, E: e, N: n, Address: addr}
+	if a.Tab != "model" {
+		a.Tab = "site"
+	}
+	a.lastError = ""
 	a.Plans, a.PlanIdx = ps, 0
+	if !samePin || planID(oldPlan) != planID(a.plan()) {
+		a.Project.BaseElevation, a.Project.PropertyArea = nil, nil
+	}
 	if err != nil {
 		a.lastError = a.Lang.F("Couldn't load plan data: %s", err.Error())
 	}
@@ -179,6 +191,9 @@ func (a *App) dropPin(lon, lat float64, addr string) *View {
 		switch {
 		case a.Placement == nil:
 			a.Placement = &ingest.Placement{E: e, N: n}
+			if a.Tab == "model" {
+				a.flyTo = []float64{lon, lat, 18}
+			}
 		case math.Hypot(a.Placement.E-e, a.Placement.N-n) > newSiteDistance:
 			a.Placement = &ingest.Placement{E: e, N: n, RotationDeg: a.Placement.RotationDeg}
 		}
@@ -212,37 +227,65 @@ func (a *App) Viewport(minLon, minLat, maxLon, maxLat, zoom float64) *View {
 
 // LoadModel ingests a model from a loader.
 func (a *App) LoadModel(rawJSON []byte, positions []float32) *View {
-	var raw ingest.Raw
-	err := json.Unmarshal(rawJSON, &raw)
+	return a.loadModel(rawJSON, positions, nil)
+}
+
+func (a *App) loadModel(rawJSON []byte, positions []float32, saved *RevisionState) *View {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	failure := func(err error) *View {
+		v := a.view()
+		v.Error = a.Lang.F("Couldn't read the model: %s", err.Error())
+		return v
+	}
+	var raw ingest.Raw
+	if err := json.Unmarshal(rawJSON, &raw); err != nil {
+		return failure(err)
+	}
+	layers, rooms := map[string]string{}, map[string]string{}
+	escape, external := map[string]bool{}, map[string]bool{}
+	overrides := map[string]rules.Element{}
+	if saved != nil {
+		layers, rooms = writableMap(saved.LayerKinds), writableMap(saved.RoomTypes)
+		escape, external = writableMap(saved.Escape), writableMap(saved.External)
+		overrides = clonePartOverrides(saved.PartOverrides)
+	}
+	building, err := ingest.Build(raw, positions, layers)
 	if err != nil {
-		a.lastError = a.Lang.F("Couldn't read the model: %s", err.Error())
-		return a.view()
+		return failure(err)
 	}
-	a.raw, a.positions = &raw, positions
-	a.layerKinds = map[string]string{}
-	a.roomType, a.escape, a.external = map[string]string{}, map[string]bool{}, map[string]bool{}
-	if err := a.rebuild(); err != nil {
-		a.lastError = a.Lang.F("Couldn't read the model: %s", err.Error())
-		a.Building = nil
-		return a.view()
-	}
-	a.Placement = nil
-	if p, ok := a.Building.DefaultPlacement(); ok {
+	previousPlacement := a.Placement
+	a.raw, a.positions, a.Building = &raw, positions, building
+	a.layerKinds, a.roomType, a.escape, a.external = layers, rooms, escape, external
+	a.partOverrides = overrides
+	a.Project = a.Project.siteOnly()
+	a.Selected = -1
+	if saved != nil {
+		a.restoreSiteAndProject(*saved)
+		a.Placement = saved.Placement
+		if a.Placement != nil {
+			lon, lat := geo.ToWGS84(a.Placement.E, a.Placement.N)
+			a.flyTo = []float64{lon, lat, 18}
+		}
+	} else if p, ok := building.DefaultPlacement(); ok {
 		a.Placement = &p
 		lon, lat := geo.ToWGS84(p.E, p.N)
 		a.flyTo = []float64{lon, lat, 18}
 		a.Chat = append(a.Chat, ChatMsg{From: "app", Text: a.Lang.T("The model is georeferenced in SWEREF 99 TM, so I placed it automatically.")})
+		if previousPlacement != nil && *previousPlacement != p {
+			a.toast = a.Lang.T("The revised model uses its embedded coordinates. Its placement changed.")
+		}
+	} else if previousPlacement != nil {
+		a.Placement = previousPlacement
 	} else if a.Pin != nil {
 		a.Placement = &ingest.Placement{E: a.Pin.E, N: a.Pin.N}
 		a.flyTo = []float64{a.Pin.Lon, a.Pin.Lat, 18}
 	}
-	if a.Project.Use == "" {
-		a.Project.Use = "apartments"
-	}
 	a.newMesh, a.fitModel = true, true
 	a.Tab = "model"
+	if saved != nil {
+		a.Tab = "results"
+	}
 	a.lastError = ""
 	a.recheck()
 	return a.view()
@@ -276,43 +319,14 @@ func (a *App) MoveModel(lon, lat float64) *View {
 
 // recheck runs the engine. Caller holds the lock.
 func (a *App) recheck() {
+	a.reportDirty = true
 	if a.Building == nil {
 		a.Output = nil
 		return
 	}
 	b := a.Building
-	// Apply the user's corrections.
-	for _, r := range b.Rooms {
-		if t, ok := a.roomType[r["id"].(string)]; ok {
-			r["type"] = t
-		}
-	}
-	for _, w := range b.Windows {
-		if v, ok := a.escape[w["id"].(string)]; ok {
-			w["escape"] = v
-		}
-	}
-	for _, d := range b.Doors {
-		if v, ok := a.external[d["id"].(string)]; ok {
-			d["isExternal"] = v
-		}
-	}
-	facts := rules.Element{}
-	if a.Project.Use != "" {
-		facts["use"] = a.Project.Use
-	}
-	setF := func(k string, v *float64) {
-		if v != nil {
-			facts[k] = *v
-		}
-	}
-	setF("apartments", a.Project.Apartments)
-	setF("bikeParking", a.Project.BikeParking)
-	setF("carParking", a.Project.CarParking)
-	setF("chargingPoints", a.Project.ChargingPoints)
-	setF("elevators", a.Project.Elevators)
-
-	m := b.Model(a.Placement, facts, a.Project.BaseElevation)
+	m := b.Model(a.Placement, a.buildingFacts(), a.Project.BaseElevation)
+	m.Rooms, m.Windows, m.Doors = a.effectiveParts(b.Rooms), a.effectiveParts(b.Windows), a.effectiveParts(b.Doors)
 	in := rules.Input{Model: m, Ruleset: a.ruleset.ID, Lang: string(a.Lang)}
 	if p := a.plan(); p != nil {
 		planCopy := *p
@@ -326,11 +340,17 @@ func (a *App) recheck() {
 		}
 		in.Plan = &planCopy
 	}
+	selected := a.selectedResult()
 	out := rules.Check(in, a.ruleset)
 	a.Output = &out
-	if a.Selected >= len(out.Results) {
-		a.Selected = -1
+	a.keepSelectedResult(selected)
+}
+
+func planID(p *rules.Plan) string {
+	if p != nil {
+		return p.ID
 	}
+	return ""
 }
 
 func (a *App) plan() *rules.Plan {
@@ -362,9 +382,19 @@ func (a *App) Action(name, value, id string) *View {
 		case "site", "model", "results":
 			a.Tab = value
 		}
+		return a.view()
 	case "plan":
 		if i, err := strconv.Atoi(value); err == nil {
+			old := planID(a.plan())
 			a.PlanIdx = i
+			if old != planID(a.plan()) {
+				a.Project.BaseElevation, a.Project.PropertyArea = nil, nil
+			}
+		}
+	case "correct-input", "reset-input":
+		if !a.editReviewInput(id, value, name == "reset-input") {
+			a.toast = a.Lang.T("Enter a valid value for this check.")
+			return a.view()
 		}
 	case "rotate":
 		if a.Placement != nil && f() != nil {
@@ -421,7 +451,7 @@ func (a *App) Action(name, value, id string) *View {
 				a.Selected = -1
 			} else {
 				a.Selected = i
-				if a.Output != nil && i < len(a.Output.Results) {
+				if a.Output != nil && i >= 0 && i < len(a.Output.Results) {
 					r := a.Output.Results[i]
 					if r.Group == rules.GroupPlan {
 						a.focus = "map"
@@ -431,10 +461,18 @@ func (a *App) Action(name, value, id string) *View {
 				}
 			}
 		}
+		return a.view()
 	case "clear-model":
 		a.Building, a.raw, a.positions, a.Placement, a.Output = nil, nil, nil, nil, nil
+		clear(a.layerKinds)
+		clear(a.roomType)
+		clear(a.escape)
+		clear(a.external)
+		clear(a.partOverrides)
+		a.Project = a.Project.siteOnly()
+		a.Selected = -1
 		a.newMesh = true
-		a.Tab = "site"
+		a.focus = "map"
 	}
 	a.recheck()
 	return a.view()

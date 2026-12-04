@@ -42,7 +42,9 @@ func checkRule(m *Model, building Element, rule Rule) []Result {
 		o := evalCondition(building, c)
 		switch o.status {
 		case Missing:
-			return []Result{res(Missing, trf("Needs the building's %s to know whether this rule applies. Set it under Project details.", humanProp(c.Property)), nil)}
+			r := res(Missing, trf("Needs the building's %s to know whether this rule applies.", humanProp(c.Property)), nil)
+			r.ReviewInput = c.Property
+			return []Result{r}
 		case Fail, Manual:
 			return nil // not applicable
 		}

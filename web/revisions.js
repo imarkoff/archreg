@@ -1,0 +1,519 @@
+// Reports and loader geometry use separate stores so opening the workspace
+// never loads every historical mesh. Only one revision is editable at a time.
+const stores = ["reports", "geometry", "workspace"];
+const statuses = ["fail", "missing", "manual", "pass"];
+
+const labels = {
+  en: {
+    history: "Report history", compare: "Compare revisions", latest: "Latest", back: "Back to latest checks", backEmpty: "Back to checks",
+    clear: "Clear saved history", confirm: "Delete all earlier reports and models from this browser? The current design will be kept.",
+    earlier: "Earlier revision", archived: "Saved report", preview: "Jump to model preview",
+    fail: "Needs revision", missing: "Missing information", manual: "Needs manual review", pass: "Passed",
+    source: "Regulation text and source", sourceDraft: "Draft",
+    savingFailed: "This browser couldn’t save the latest changes. They’re available while this tab is open.",
+    openingFailed: "This saved model couldn’t be opened.", choose: "Choose an earlier report",
+    changed: "Check conditions changed", site: "Site", plan: "Plan", placement: "Placement", project: "Project inputs", ruleset: "Ruleset",
+    context: "Changes may come from the check conditions as well as the design.",
+    resolved: "Resolved", absent: "Absent from latest", added: "New check",
+    different: "Changed", noChanges: "No comparable check changes were found.", measurements: "Measurements",
+    reportLanguage: "Findings are shown in the language used when this report was saved.",
+  },
+  sv: {
+    history: "Rapporthistorik", compare: "Jämför revisioner", latest: "Senaste", back: "Tillbaka till senaste kontrollen", backEmpty: "Tillbaka till regelkontrollen",
+    clear: "Rensa sparad historik", confirm: "Ta bort alla tidigare rapporter och modeller från den här webbläsaren? Den aktuella modellen behålls.",
+    earlier: "Tidigare revision", archived: "Sparad rapport", preview: "Visa modellvyn",
+    fail: "Behöver åtgärdas", missing: "Saknade uppgifter", manual: "Behöver granskas manuellt", pass: "Godkända",
+    source: "Regeltext och källa", sourceDraft: "Utkast",
+    savingFailed: "Webbläsaren kunde inte spara de senaste ändringarna. De finns kvar så länge fliken är öppen.",
+    openingFailed: "Den sparade modellen kunde inte öppnas.", choose: "Välj en tidigare rapport",
+    changed: "Förutsättningarna för kontrollen har ändrats", site: "Plats", plan: "Detaljplan", placement: "Placering", project: "Projektuppgifter", ruleset: "Regeluppsättning",
+    context: "Ändringarna kan bero på kontrollens förutsättningar och på modellen.",
+    resolved: "Åtgärdad", absent: "Saknas i senaste", added: "Ny kontroll",
+    different: "Ändrad", noChanges: "Inga jämförbara ändringar hittades.", measurements: "Mätvärden",
+    reportLanguage: "Resultaten visas på det språk som användes när rapporten sparades.",
+  },
+};
+
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("archreg-revisions", 1);
+    request.onupgradeneeded = () => {
+      for (const name of stores) request.result.createObjectStore(name);
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Revision database is blocked"));
+  });
+}
+
+function requestResult(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function transactionDone(transaction) {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = resolve;
+    transaction.onabort = () => reject(transaction.error || new Error("Revision transaction aborted"));
+  });
+}
+
+function selectedPlan(report) {
+  return report.state.plans?.[report.state.planIdx] ?? null;
+}
+
+function node(tag, text, className) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+
+function button(text, onClick) {
+  const el = node("button", text);
+  el.type = "button";
+  el.addEventListener("click", onClick);
+  return el;
+}
+
+function previewLink(text) {
+  const link = node("a", text, "preview-link");
+  link.href = "#model-preview";
+  return link;
+}
+
+function groupChecks(report, includeStatus = false) {
+  const groups = new Map();
+  for (const result of report.output.results || []) {
+    const key = JSON.stringify([
+      result.group, result.ruleId, result.regulationId,
+      result.group === "detaljplan" ? selectedPlan(report)?.id : null,
+      includeStatus ? result.status : null,
+    ]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(result);
+  }
+  return groups;
+}
+
+function statusCounts(results) {
+  return statuses.map(status => results.filter(result => result.status === status).length);
+}
+
+// Compare compatible ranges per check. Element ids can be regenerated by
+// exports, so measurements from different uploads are never paired by id.
+function measurements(results) {
+  const groups = new Map();
+  for (const result of results) {
+    if (!Number.isFinite(result.measured)) continue;
+    const key = JSON.stringify([result.unit, result.op, result.required]);
+    const range = groups.get(key);
+    if (range) {
+      range[0] = Math.min(range[0], result.measured);
+      range[1] = Math.max(range[1], result.measured);
+    } else {
+      groups.set(key, [result.measured, result.measured]);
+    }
+  }
+  return groups;
+}
+
+export function compareReports(previous, latest) {
+  const oldGroups = groupChecks(previous);
+  const newGroups = groupChecks(latest);
+  const rows = [];
+  for (const key of new Set([...oldGroups.keys(), ...newGroups.keys()])) {
+    const before = oldGroups.get(key) || [];
+    const after = newGroups.get(key) || [];
+    const oldCounts = statusCounts(before);
+    const newCounts = statusCounts(after);
+    const oldMeasurements = measurements(before);
+    const changes = [];
+    for (const [kind, current] of measurements(after)) {
+      const old = oldMeasurements.get(kind);
+      if (old && (old[0] !== current[0] || old[1] !== current[1])) {
+        changes.push({ unit: JSON.parse(kind)[0], before: old, after: current });
+      }
+    }
+    if (oldCounts.every((count, i) => count === newCounts[i]) && !changes.length) continue;
+    let status = "different";
+    if (!after.length) status = "absent";
+    else if (!before.length) status = "added";
+    else if (oldCounts[0] && newCounts[3] && !newCounts.slice(0, 3).some(Boolean)) status = "resolved";
+    const finding = after[0] || before[0];
+    rows.push({ title: finding.short || finding.title, status, oldCounts, newCounts, changes });
+  }
+  return rows;
+}
+
+function changedContext(previous, latest) {
+  const pin = ({ state }) => state.pin && [state.pin.Lon, state.pin.Lat];
+  return [
+    ["site", pin(previous), pin(latest)],
+    ["plan", selectedPlan(previous), selectedPlan(latest)],
+    ["placement", previous.state.placement, latest.state.placement],
+    ["project", previous.state.project, latest.state.project],
+    ["ruleset", [previous.output.ruleset, previous.rulesetVersion, previous.output.engine],
+      [latest.output.ruleset, latest.rulesetVersion, latest.output.engine]],
+  ].filter(([, before, after]) => JSON.stringify(before) !== JSON.stringify(after)).map(([key]) => key);
+}
+
+function archiveSource(result, text) {
+  const { source, draft } = result;
+  if (!result.text && !source?.title && !draft) return null;
+  const details = node("details", null, "law");
+  details.append(node("summary", text.source));
+  if (result.text) details.append(node("blockquote", result.text));
+  const label = [source?.title, source?.section, draft ? text.sourceDraft : ""].filter(Boolean).join(" · ");
+  const sourceLine = node("p", null, "small");
+  if (/^https?:\/\//i.test(source?.url || "")) {
+    const link = node("a", label);
+    link.href = source.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    sourceLine.append(link);
+  } else {
+    sourceLine.textContent = label;
+  }
+  details.append(sourceLine);
+  return details;
+}
+
+export function createRevisionHistory({ layout, review, warning, language, toast, preview, restore, highlight }) {
+  let database;
+  let active;
+  let storedActive;
+  let mode;
+  let selected;
+  let opening = 0;
+  let unsaved = false;
+  let writes = Promise.resolve();
+  const reports = new Map();
+  const sessionMeshes = new Map();
+  const text = () => labels[language()];
+  const earlier = () => [...reports.values()].filter(report => report.id !== active).reverse();
+
+  function warn(error) {
+    console.warn("Could not save revision history", error);
+    unsaved = true;
+    warning.hidden = false;
+    warning.textContent = text().savingFailed;
+  }
+
+  async function init() {
+    try {
+      database = await openDatabase();
+      database.onversionchange = () => { database.close(); database = null; };
+      const transaction = database.transaction(["reports", "workspace"]);
+      const workspace = transaction.objectStore("workspace");
+      const [saved, latest, emptyState] = await Promise.all([
+        requestResult(transaction.objectStore("reports").getAll()),
+        requestResult(workspace.get("active")),
+        requestResult(workspace.get("empty")),
+      ]);
+      saved.sort((a, b) => a.created - b.created || a.number - b.number);
+      for (const record of saved) reports.set(record.id, record);
+      storedActive = latest;
+      active = reports.has(latest) ? latest : null;
+      if (active) {
+        try {
+          return { record: reports.get(active), geometry: await getGeometry(active) };
+        } catch {
+          resumeFailed();
+        }
+      }
+      if (emptyState) return { emptyState };
+    } catch (error) {
+      warn(error);
+    }
+    return null;
+  }
+
+  function resumeFailed() {
+    active = null;
+    toast(text().openingFailed);
+  }
+
+  function enqueue(change, onFailure) {
+    writes = writes.then(async () => {
+      if (!database) throw new Error("Revision database is unavailable");
+      const transaction = database.transaction(stores, "readwrite");
+      const done = transactionDone(transaction);
+      try {
+        change(
+          transaction.objectStore("reports"), transaction.objectStore("geometry"),
+          transaction.objectStore("workspace"),
+        );
+      } catch (error) {
+        transaction.abort();
+        await done.catch(() => {});
+        throw error;
+      }
+      await done;
+      return true;
+    }).catch(error => {
+      if (onFailure) onFailure(error);
+      else warn(error);
+      return false;
+    });
+    return writes;
+  }
+
+  function persist(record, geometry, makeActive) {
+    const saved = enqueue((reportStore, meshStore, workspace) => {
+      if (!reports.has(record.id)) return;
+      reportStore.put(record, record.id);
+      if (geometry) meshStore.put(geometry, record.id);
+      if (makeActive) {
+        workspace.put(record.id, "active");
+        workspace.delete("empty");
+      }
+    }, error => {
+      if (geometry) sessionMeshes.set(record.id, geometry);
+      warn(error);
+    });
+    if (makeActive) saved.then(ok => { if (ok) storedActive = record.id; });
+    return saved;
+  }
+
+  function add(report, geometry, sampleName) {
+    const number = Math.max(0, ...[...reports.values()].map(item => item.number)) + 1;
+    const id = crypto.getRandomValues(new Uint32Array(4)).join("-");
+    const record = { id, number, created: Date.now(), name: geometry.raw.fileName || sampleName, report };
+    active = id;
+    reports.set(id, record);
+    return persist(record, geometry, true);
+  }
+
+  function update(report) {
+    const current = reports.get(active);
+    if (!current || JSON.stringify(current.report) === JSON.stringify(report)) return;
+    const record = { ...current, report };
+    reports.set(active, record);
+    return persist(record);
+  }
+
+  async function discardCurrent() {
+    const id = active;
+    if (!id) return false;
+    await writes;
+    const { pin, plans, planIdx, project } = reports.get(id).report.state;
+    if (!sessionMeshes.has(id) || storedActive) {
+      const saved = await enqueue((reportStore, meshStore, workspace) => {
+        const request = workspace.get("active");
+        request.onsuccess = () => {
+          if (request.result !== storedActive) {
+            workspace.transaction.abort();
+            return;
+          }
+          reportStore.delete(id);
+          meshStore.delete(id);
+          workspace.delete("active");
+          workspace.put({ pin, plans, planIdx, project }, "empty");
+        };
+      }, error => console.warn("Could not discard the active upload", error));
+      if (!saved) return false;
+      storedActive = undefined;
+    }
+    reports.delete(id);
+    sessionMeshes.delete(id);
+    active = null;
+    close(false);
+    return true;
+  }
+
+  async function getGeometry(id) {
+    await writes;
+    const geometry = sessionMeshes.get(id) || (database && await requestResult(database.transaction("geometry").objectStore("geometry").get(id)));
+    if (!geometry?.raw || !(geometry.positions instanceof Float32Array)) throw new Error("Saved geometry is missing");
+    return geometry;
+  }
+
+  async function clear() {
+    if (!window.confirm(text().confirm)) return;
+    const old = earlier();
+    const saved = await enqueue((reportStore, meshStore) => {
+      for (const { id } of old) {
+        reportStore.delete(id);
+        meshStore.delete(id);
+      }
+    });
+    if (!saved && old.some(({ id }) => !sessionMeshes.has(id))) return;
+    for (const { id } of old) {
+      reports.delete(id);
+      sessionMeshes.delete(id);
+    }
+    close();
+  }
+
+  function title(record) {
+    const date = new Intl.DateTimeFormat(language(), { dateStyle: "medium", timeStyle: "short" }).format(record.created);
+    return `#${record.number} · ${record.name} · ${date}`;
+  }
+
+  function context(record) {
+    const { state } = record.report;
+    return [state.pin?.Address, selectedPlan(record.report)?.id].filter(Boolean).join(" · ");
+  }
+
+  function open(next, id = earlier()[0]?.id) {
+    if (!id) return;
+    if (next === "compare" && !reports.has(active)) return;
+    if (next === "archive") {
+      const request = ++opening;
+      getGeometry(id).then(geometry => {
+        if (request !== opening) return;
+        selected = id;
+        mode = next;
+        preview(geometry);
+        render();
+        review.querySelector("h2")?.focus({ preventScroll: true });
+      }).catch(() => {
+        if (request === opening) toast(text().openingFailed);
+      });
+      return;
+    }
+    opening++;
+    if (mode === "archive") restore();
+    mode = next;
+    selected = id;
+    render();
+    review.querySelector("h2")?.focus({ preventScroll: true });
+  }
+
+  function close(focus = true) {
+    opening++;
+    if (mode === "archive") restore();
+    mode = null;
+    selected = null;
+    render();
+    if (focus) document.querySelector("#history-tools summary")?.focus({ preventScroll: true });
+  }
+
+  function appendArchive(record, copy) {
+    const findings = [...groupChecks(record.report, true).values()];
+    const format = new Intl.NumberFormat(language(), { maximumFractionDigits: 3 });
+    if (record.report.lang !== language()) review.append(node("p", copy.reportLanguage, "muted small"));
+    for (const status of statuses) {
+      const matching = findings.filter(group => group[0].status === status);
+      if (!matching.length) continue;
+      const section = node("details", null, `sec sec-${status} archive-status`);
+      section.open = status === "fail" || status === "missing";
+      section.append(node("summary", `${copy[status]} · ${matching.length}`));
+      for (const group of matching) {
+        const first = group[0];
+        const issue = node("details", null, `issue archived-issue st-${status}`);
+        issue.append(node("summary", (first.short || first.title) + (group.length > 1 ? ` ×${group.length}` : "")));
+        const body = node("div", null, "detail");
+        for (const result of group) {
+          const names = (result.elements || []).map(id => record.report.names?.[id]).filter(Boolean);
+          if (names.length) body.append(node("p", names.join(", "), "small muted"));
+          if (Number.isFinite(result.measured)) {
+            const measured = [format.format(result.measured), result.unit].filter(Boolean).join(" ");
+            const required = Number.isFinite(result.required) ? [result.op, format.format(result.required), result.unit].filter(Boolean).join(" ") : "";
+            body.append(node("p", [measured, required].filter(Boolean).join(" · "), "small"));
+          }
+          body.append(node("p", result.message));
+        }
+        const source = archiveSource(first, copy);
+        if (source) body.append(source);
+        issue.append(body);
+        issue.addEventListener("toggle", () => {
+          if (mode !== "archive" || !issue.isConnected) return;
+          if (issue.open) {
+            for (const other of review.querySelectorAll(".archived-issue[open]")) {
+              if (other !== issue) other.open = false;
+            }
+          }
+          const openIssue = review.querySelector(".archived-issue[open]");
+          if (issue.open || !openIssue) highlight(issue.open ? group.flatMap(result => result.elements || []) : []);
+        });
+        section.append(issue);
+      }
+      review.append(section);
+    }
+  }
+
+  function appendComparison(previous, latest, copy) {
+    const contextChanges = changedContext(previous.report, latest.report);
+    if (contextChanges.length) {
+      const note = node("div", null, "note warn");
+      note.append(node("strong", copy.changed), node("p", contextChanges.map(key => copy[key]).join(" · ")), node("p", copy.context));
+      review.append(note);
+    }
+    const rows = compareReports(previous.report, latest.report);
+    if (!rows.length) {
+      review.append(node("p", copy.noChanges, "muted"));
+      return;
+    }
+    const fmt = new Intl.NumberFormat(language(), { maximumFractionDigits: 3 });
+    const range = ([min, max]) => min === max ? fmt.format(min) : `${fmt.format(min)}–${fmt.format(max)}`;
+    const countLine = counts => counts.flatMap((count, i) => count ? [`${count} ${copy[statuses[i]]}`] : []).join(" · ") || "—";
+    const list = node("ul", null, "comparison-list");
+    for (const row of rows) {
+      const item = node("li", null, "card");
+      item.append(node("h3", row.title), node("p", copy[row.status], `comparison-status ${row.status}`));
+      for (const [label, counts] of [[copy.earlier, row.oldCounts], [copy.latest, row.newCounts]]) {
+        item.append(node("p", `${label} · ${countLine(counts)}`, "small"));
+      }
+      for (const change of row.changes) {
+        item.append(node("p", `${copy.measurements} · ${range(change.before)} → ${range(change.after)} ${change.unit || ""}`.trim(), "small"));
+      }
+      list.append(item);
+    }
+    review.append(list);
+  }
+
+  function render(refreshReview = true) {
+    const copy = text();
+    if (unsaved) warning.textContent = copy.savingFailed;
+    const controls = document.querySelector("#revision-controls");
+    const previous = earlier();
+    const menu = document.querySelector("#history-tools");
+    menu.hidden = previous.length === 0;
+    if (menu.hidden) menu.open = false;
+    menu.querySelector('[data-review="compare"]').hidden = !active;
+    if (controls) {
+      controls.replaceChildren();
+      if (active) controls.append(node("span", `${copy.latest} · #${reports.get(active)?.number}`, "latest-label"), previewLink(copy.preview));
+    }
+    review.hidden = !mode;
+    layout.classList.toggle("review-mode", !!mode);
+    layout.classList.toggle("archive-mode", mode === "archive");
+    if (!mode || !refreshReview) return;
+    const record = reports.get(selected);
+    if (!record) return;
+    review.replaceChildren();
+    const bar = node("div", null, "revision-toolbar");
+    bar.append(button(active ? copy.back : copy.backEmpty, () => close()));
+    bar.append(button(mode === "archive" ? copy.compare : copy.history, () => open(mode === "archive" ? "compare" : "archive", selected)));
+    bar.lastChild.hidden = mode === "archive" && !active;
+    bar.append(previewLink(copy.preview));
+    review.append(bar);
+    const heading = node("h2", mode === "archive" ? copy.archived : copy.compare);
+    heading.tabIndex = -1;
+    review.append(heading);
+    const label = node("label", copy.choose, "field revision-picker");
+    const picker = node("select");
+    for (const item of previous) {
+      const option = node("option", title(item));
+      option.value = item.id;
+      option.selected = item.id === selected;
+      picker.append(option);
+    }
+    picker.addEventListener("change", () => open(mode, picker.value));
+    label.append(picker);
+    review.append(label, node("p", context(record), "muted small"));
+    if (mode === "archive") appendArchive(record, copy);
+    else {
+      const latest = reports.get(active);
+      review.append(node("p", `${copy.latest} · ${title(latest)}`, "latest-label"));
+      appendComparison(record, latest, copy);
+    }
+    review.append(button(copy.clear, clear));
+  }
+
+  return { init, add, update, discardCurrent, render, open, close, resumeFailed, get isOpen() { return !!mode; } };
+}

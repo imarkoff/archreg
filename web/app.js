@@ -9,46 +9,62 @@
 import * as maplibregl from "maplibre-gl";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { createRevisionHistory } from "./revisions.js";
 
 const $ = (s) => document.querySelector(s);
+let appReady = false;
 
 // ------------------------------------------------------------- language ----
 // The panel's text comes translated from Go; these are the few strings
 // that live in the page and this file.
 const UI = {
   en: {
-    tagline: "Detaljplan & building rules", search: "Search address, place or coordinates", import: "Import design",
+    search: "Address, place or coordinates", searchSite: "Search site", suggestions: "Suggestions", language: "Language",
+    upload: "Upload model", uploadRevision: "Upload revision", removeUpload: "Remove upload",
+    confirmRemove: (name) => `Discard “${name}” and its check report? Earlier revisions will stay in history.`,
+    removeFailed: "Couldn’t remove the saved upload. Try again.",
+    history: "History", reportHistory: "Report history", compareRevisions: "Compare revisions",
     askAI: "Ask AI", aiTitle: "AI Assistant", hideAnswers: "Close AI chat",
     chatEmpty: "Ask about a rule, plan code, or click Ask AI on any issue.",
     askPlaceholder: "Ask about a rule or issue…", ask: "Ask a question", send: "Send",
-    importTitle: "Import building design", importFormatsIntro: "Supported 3D model formats:",
+    importFormatsIntro: "Supported 3D model formats:",
     formatIfc: "IFC from Revit, ArchiCAD or SketchUp (include rooms/IfcSpace)",
     format3dm: "Rhino 3D model", chooseFile: "Choose .ifc or .3dm file…",
     trySample: "Try sample", cancel: "Cancel", close: "Close",
     map: "Map", map3d: "3D map", map3dTitle: "Tilted map with surrounding buildings, the plan's height limits and your model",
-    model: "Model", modelTitle: "Look at the model on its own", envLegend: "Plan height limit", osmLegend: "Existing buildings",
+    model: "3D model", modelTitle: "Look at the model on its own", envLegend: "Plan height limit", osmLegend: "Existing buildings",
     starting: "Starting…", reading: (n) => `Reading ${n}…`, cantRead: (n, e) => `Couldn't read ${n}: ${e}`,
-    cantStart: (e) => `Couldn't start the app: ${e}`, noMatches: (q) => `No matches for “${q}”`,
-    hint: "Drag the building to move it, and the round handle to rotate it. Switch to 3D map to see it among its neighbours.",
-    rotate: "Drag to rotate the building",
+    cantStart: (e) => `Couldn't start the app: ${e}`, initializationFailed: "The workspace could not be initialized.",
+    noMatches: (q) => `No matches for “${q}”`,
+    rotation: "Model rotation", resetPlacement: "Reset to pin",
+    rotate: "Drag or use the arrow keys to rotate the building",
     thinking: "Thinking…",
+    archivedModel: "Saved 3D model", sampleName: "Sample building",
+    previewLabel: "Map and 3D view",
   },
   sv: {
-    tagline: "Detaljplan & byggregler", search: "Sök adress, plats eller koordinater", import: "Importera modell",
+    search: "Adress, plats eller koordinater", searchSite: "Sök plats", suggestions: "Förslag", language: "Språk",
+    upload: "Ladda upp modell", uploadRevision: "Ladda upp revision", removeUpload: "Ta bort uppladdning",
+    confirmRemove: (name) => `Ta bort ”${name}” och dess rapport? Tidigare revisioner finns kvar i historiken.`,
+    removeFailed: "Det gick inte att ta bort den sparade uppladdningen. Försök igen.",
+    history: "Historik", reportHistory: "Rapporthistorik", compareRevisions: "Jämför revisioner",
     askAI: "Fråga AI", aiTitle: "AI-assistent", hideAnswers: "Stäng AI-chatt",
     chatEmpty: "Fråga om en regel, planbeteckning eller klicka Fråga AI på en brist.",
     askPlaceholder: "Fråga om en regel eller brist…", ask: "Ställ en fråga", send: "Skicka",
-    importTitle: "Importera byggnadsmodell", importFormatsIntro: "Filformat som stöds:",
+    importFormatsIntro: "Filformat som stöds:",
     formatIfc: "IFC från Revit, ArchiCAD eller SketchUp (ta med rum/IfcSpace)",
     format3dm: "Rhino 3D-modell", chooseFile: "Välj .ifc- eller .3dm-fil…",
     trySample: "Prova exempel", cancel: "Avbryt", close: "Stäng",
     map: "Karta", map3d: "3D-karta", map3dTitle: "Lutad karta med omgivande byggnader, planens höjdgränser och din modell",
-    model: "Modell", modelTitle: "Titta på modellen för sig", envLegend: "Planens höjdgräns", osmLegend: "Befintliga byggnader",
+    model: "3D-modell", modelTitle: "Titta på modellen för sig", envLegend: "Planens höjdgräns", osmLegend: "Befintliga byggnader",
     starting: "Startar…", reading: (n) => `Läser ${n}…`, cantRead: (n, e) => `Kunde inte läsa ${n}: ${e}`,
-    cantStart: (e) => `Appen kunde inte starta: ${e}`, noMatches: (q) => `Inga träffar för ”${q}”`,
-    hint: "Dra i byggnaden för att flytta den och i det runda handtaget för att vrida den. Byt till 3D-karta för att se den bland grannarna.",
-    rotate: "Dra för att vrida byggnaden",
+    cantStart: (e) => `Appen kunde inte starta: ${e}`, initializationFailed: "Arbetsytan kunde inte startas.",
+    noMatches: (q) => `Inga träffar för ”${q}”`,
+    rotation: "Modellrotation", resetPlacement: "Återställ till nålen",
+    rotate: "Dra eller använd piltangenterna för att vrida byggnaden",
     thinking: "Tänker…",
+    archivedModel: "Sparad 3D-modell", sampleName: "Exempelbyggnad",
+    previewLabel: "Karta och 3D-vy",
   },
 };
 let lang = (() => {
@@ -62,13 +78,15 @@ function applyLang() {
   for (const el of document.querySelectorAll("[data-i18n-placeholder]")) el.placeholder = L(el.dataset.i18nPlaceholder);
   for (const el of document.querySelectorAll("[data-i18n-title]")) el.title = L(el.dataset.i18nTitle);
   for (const el of document.querySelectorAll("[data-i18n-aria]")) el.setAttribute("aria-label", L(el.dataset.i18nAria));
-  for (const b of document.querySelectorAll("[data-lang]")) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
-  for (const el of document.querySelectorAll(".rot-handle")) el.title = L("rotate");
+  $("#language").value = lang;
+  for (const el of document.querySelectorAll(".rot-handle")) {
+    el.title = L("rotate");
+    el.setAttribute("aria-label", L("rotation"));
+  }
 }
 applyLang();
-for (const b of document.querySelectorAll("[data-lang]")) b.addEventListener("click", async () => {
-  if (b.dataset.lang === lang) return;
-  lang = b.dataset.lang;
+$("#language").addEventListener("change", async (e) => {
+  lang = e.target.value;
   try { localStorage.setItem("lang", lang); } catch {}
   applyLang();
   closeSuggest();
@@ -142,9 +160,12 @@ async function startGo() {
 }
 
 async function call(fn, ...args) {
+  if (!appReady && fn !== "init") return;
   try {
-    const json = await archreg[fn](...args);
-    apply(JSON.parse(json));
+    const view = JSON.parse(await archreg[fn](...args));
+    if (["dropPin", "goTo", "search"].includes(fn) && history.isOpen) history.close(false);
+    apply(view).catch(console.error);
+    return view;
   } catch (e) {
     console.error(e);
     toast(String(e.message || e));
@@ -162,6 +183,7 @@ const map = new maplibregl.Map({
   attributionControl: { compact: true },
   maxPitch: 75,
 });
+new ResizeObserver(() => map.resize()).observe($("#map"));
 map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "bottom-right");
 const pin = new maplibregl.Marker({ color: "#d32f2f" });
 const empty = { type: "FeatureCollection", features: [] };
@@ -257,38 +279,90 @@ function placeMatrix(p) {
   return world.multiply(local);
 }
 
-// Rotate handle: a round knob just outside the building, on its local +y
-// axis. Dragging it around the centre turns the building.
+// The rotation handle sits just beyond the footprint in screen space.
 const handleEl = document.createElement("div");
 handleEl.className = "rot-handle"; handleEl.title = L("rotate");
+const handleAngle = document.createElement("span");
+handleAngle.className = "rotation-angle";
+handleAngle.hidden = true;
+handleAngle.setAttribute("aria-hidden", "true");
+handleEl.append(handleAngle);
 const handle = new maplibregl.Marker({ element: handleEl, draggable: true });
-const rot = { place: null, start: null, busy: false, next: null, dragging: false };
-function handlePos(p) {
-  const r = p.radius + 6; // metres
-  return [p.origin[0] + (p.north[0] - p.origin[0]) * r, p.origin[1] + (p.north[1] - p.origin[1]) * r];
+handleEl.tabIndex = 0;
+handleEl.setAttribute("role", "slider");
+handleEl.setAttribute("aria-label", L("rotation"));
+handleEl.setAttribute("aria-valuemin", "-180");
+handleEl.setAttribute("aria-valuemax", "180");
+const rot = { place: null, start: null, dragging: false, requested: null };
+let rotationTimer;
+let pendingPlacement = null;
+let placementUpdates = null;
+
+function queuePlacement(...args) {
+  if (modelBusy || !lastGeometry || archivedView !== null) return;
+  pendingPlacement = args;
+  placementUpdates ??= applyPlacementUpdates();
 }
+
+async function applyPlacementUpdates() {
+  try {
+    while (pendingPlacement) {
+      const update = pendingPlacement;
+      pendingPlacement = null;
+      await call(...update);
+    }
+  } finally {
+    placementUpdates = null;
+    rot.requested = null;
+    if (rot.place && !rot.dragging) displayRotation(rot.place.rotation);
+  }
+}
+function handlePos(p) {
+  const centre = map.project(p.origin);
+  const north = map.project(p.north);
+  const dx = north.x - centre.x, dy = north.y - centre.y;
+  const magnitude = Math.hypot(dx, dy) || 1;
+  // In the tilted view, use the near edge so the model does not cover the handle.
+  const x = map.getPitch() > 0 ? 0 : dx / magnitude;
+  const y = map.getPitch() > 0 ? 1 : dy / magnitude;
+  const ring = lastFootprint?.features[0]?.geometry.coordinates[0] || [];
+  let edge = 0;
+  for (const coordinate of ring) {
+    const point = map.project(coordinate);
+    edge = Math.max(edge, (point.x - centre.x) * x + (point.y - centre.y) * y);
+  }
+  const distance = edge + handleEl.offsetWidth / 2 + 4;
+  return map.unproject([centre.x + distance * x, centre.y + distance * y]);
+}
+
+function positionRotationHandle() {
+  if (rot.place && !rot.dragging) handle.setLngLat(handlePos(rot.place));
+}
+map.on("move", positionRotationHandle);
 function angleAt(p, ll) {
   const k = Math.cos(p.origin[1] * Math.PI / 180);
   return Math.atan2(ll.lat - p.origin[1], (ll.lng - p.origin[0]) * k) * 180 / Math.PI;
 }
 handle.on("dragstart", () => {
+  if (!rot.place || modelBusy || archivedView !== null) return;
   rot.dragging = true;
   rot.start = { rotation: rot.place.rotation, angle: angleAt(rot.place, handle.getLngLat()), place: rot.place };
 });
-handle.on("drag", () => {
+function rotateFromHandle() {
   const s = rot.start; if (!s) return;
   let deg = s.rotation + angleAt(s.place, handle.getLngLat()) - s.angle;
   deg = ((deg + 540) % 360) - 180;
-  sendRotate(Math.round(deg));
-});
-handle.on("dragend", () => { rot.dragging = false; rot.start = null; if (rot.place) handle.setLngLat(handlePos(rot.place)); });
-async function sendRotate(deg) {
-  if (rot.busy) { rot.next = deg; return; }
-  rot.busy = true;
-  await call("action", "rotate", String(deg), "");
-  rot.busy = false;
-  if (rot.next !== null) { const d = rot.next; rot.next = null; sendRotate(d); }
+  requestRotation(Math.round(deg));
 }
+handle.on("drag", rotateFromHandle);
+handle.on("dragend", async () => {
+  rotateFromHandle();
+  rot.dragging = false;
+  rot.start = null;
+  expireRotationBadge();
+  await placementUpdates;
+  positionRotationHandle();
+});
 // Flatten existing OSM buildings that overlap the placed footprint.
 let replaced = new Set(), replaceTimer;
 function hideReplacedSoon() { clearTimeout(replaceTimer); replaceTimer = setTimeout(hideReplaced, 150); }
@@ -319,14 +393,88 @@ function inRing([x, y], ring) {
 }
 function overlaps(a, b) { return a.some((p) => inRing(p, b)) || b.some((p) => inRing(p, a)); }
 
-let hinted = false;
+function displayRotation(degrees) {
+  const value = Math.round(degrees);
+  handleAngle.textContent = `${value}°`;
+  handleEl.setAttribute("aria-valuenow", String(value));
+  handleEl.setAttribute("aria-valuetext", handleAngle.textContent);
+}
+
+function hideRotationBadge() {
+  clearTimeout(rotationTimer);
+  handleAngle.hidden = true;
+}
+
+function expireRotationBadge() {
+  clearTimeout(rotationTimer);
+  if (!handleAngle.hidden) rotationTimer = setTimeout(hideRotationBadge, 1500);
+}
+
+function requestRotation(degrees) {
+  if (!rot.place || modelBusy || archivedView !== null) return;
+  if (degrees === (rot.requested ?? Math.round(rot.place.rotation))) return;
+  rot.requested = degrees;
+  displayRotation(degrees);
+  clearTimeout(rotationTimer);
+  handleAngle.hidden = false;
+  if (!rot.dragging) expireRotationBadge();
+  queuePlacement("action", "rotate", String(degrees), "");
+}
+
+handleEl.addEventListener("keydown", (event) => {
+  const steps = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 };
+  if (!Object.hasOwn(steps, event.key) && event.key !== "Home" && event.key !== "End") return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!rot.place || rot.dragging) return;
+  const current = rot.requested ?? Math.round(rot.place.rotation);
+  const value = event.key === "Home" ? -180 : event.key === "End" ? 180 : current + steps[event.key];
+  requestRotation(Math.min(180, Math.max(-180, value)));
+});
+$("#reset-placement").addEventListener("click", async () => {
+  await placementUpdates;
+  hideRotationBadge();
+  call("action", "reset-placement", "", "");
+});
+
+let placementStatusTimer;
+let currentPlacementStatus;
+function updatePlacementStatus(status) {
+  currentPlacementStatus = status;
+  const label = status?.label || "";
+  const announcer = $("#placement-announcement");
+  if (announcer.textContent === label) return;
+  announcer.textContent = label;
+  showPlacementStatus();
+}
+
+function showPlacementStatus() {
+  clearTimeout(placementStatusTimer);
+  const message = $("#map-placement-status");
+  const status = currentView === "3d" ? null : currentPlacementStatus;
+  message.hidden = !status;
+  if (status) {
+    message.textContent = status.label;
+    message.dataset.state = status.state;
+    placementStatusTimer = setTimeout(() => { message.hidden = true; }, 3500);
+  }
+}
+
 function applyPlace(p) {
+  const wasPlaced = rot.place !== null;
   rot.place = p;
   onMap.matrix = p ? placeMatrix(p) : null;
+  $("#reset-placement").hidden = !p || !lastPin;
   if (p) {
-    if (!rot.dragging) handle.setLngLat(handlePos(p)).addTo(map);
-    if (!hinted) { hinted = true; toast(L("hint")); }
-  } else handle.remove();
+    if (!wasPlaced) handle.setLngLat(p.origin).addTo(map);
+    if (!rot.dragging) {
+      positionRotationHandle();
+      if (rot.requested === null) displayRotation(p.rotation);
+    }
+  } else {
+    hideRotationBadge();
+    handle.remove();
+  }
   hideReplacedSoon();
   map.triggerRepaint();
 }
@@ -349,31 +497,33 @@ map.on("moveend", () => {
 });
 
 // Drag the building footprint to move it.
-const dragging = { on: false, moved: false, start: null, centre: null, busy: false, next: null };
+const dragging = { on: false, moved: false, start: null, origin: null };
 map.on("mousedown", "footprint-fill", (e) => {
+  if (modelBusy || !rot.place || e.originalEvent.button !== 0) return;
   e.preventDefault();
-  dragging.on = true; dragging.moved = false; dragging.start = e.lngLat; dragging.centre = centroid(lastFootprint);
+  dragging.on = true; dragging.moved = false; dragging.start = e.lngLat; dragging.origin = rot.place.origin;
   map.dragPan.disable();
 });
-map.on("mousemove", (e) => {
-  if (!dragging.on || !dragging.centre) return;
+function moveFromPointer(e) {
   dragging.moved = true;
-  const lng = dragging.centre[0] + (e.lngLat.lng - dragging.start.lng);
-  const lat = dragging.centre[1] + (e.lngLat.lat - dragging.start.lat);
-  sendMove(lng, lat);
+  const lng = dragging.origin[0] + (e.lngLat.lng - dragging.start.lng);
+  const lat = dragging.origin[1] + (e.lngLat.lat - dragging.start.lat);
+  queuePlacement("moveModel", lng, lat);
+}
+map.on("mousemove", (e) => {
+  if (dragging.on) moveFromPointer(e);
 });
-map.on("mouseup", () => {
+function endMove() {
   if (!dragging.on) return;
   dragging.on = false; map.dragPan.enable();
   setTimeout(() => (dragging.moved = false), 0);
-});
-async function sendMove(lng, lat) {
-  if (dragging.busy) { dragging.next = [lng, lat]; return; }
-  dragging.busy = true;
-  await call("moveModel", lng, lat);
-  dragging.busy = false;
-  if (dragging.next) { const n = dragging.next; dragging.next = null; sendMove(...n); }
 }
+map.on("mouseup", (e) => {
+  if (dragging.on && dragging.moved) moveFromPointer(e);
+  endMove();
+});
+window.addEventListener("mouseup", endMove);
+window.addEventListener("blur", endMove);
 function ringCentroid(ring) {
   if (!ring || ring.length < 3) return null;
   let x = 0, y = 0; const n = ring.length - 1;
@@ -418,6 +568,28 @@ function planLabelFeatures(plansFC) {
 // ------------------------------------------------------------- 3D view ----
 const viewer = { scene: null, camera: null, renderer: null, controls: null, meshes: new Map(), group: null, raf: 0 };
 let lastGeometry = null; // { raw, positions } of the loaded model
+let archivedView = null;
+let currentHighlight = [];
+let modelBusy = true;
+
+function syncModelTools() {
+  const upload = $("#upload-model");
+  upload.dataset.i18n = lastGeometry ? "uploadRevision" : "upload";
+  upload.textContent = L(upload.dataset.i18n);
+  upload.disabled = modelBusy;
+  upload.hidden = archivedView !== null;
+  const remove = $("#remove-model");
+  remove.hidden = !lastGeometry || archivedView !== null;
+  remove.disabled = modelBusy;
+  handleEl.setAttribute("aria-disabled", String(modelBusy));
+  $("#reset-placement").disabled = modelBusy;
+  $('.seg [data-view="3d"]').hidden = !lastGeometry;
+}
+
+function setModelBusy(busy) {
+  modelBusy = busy;
+  syncModelTools();
+}
 
 const KIND_COLORS = { wall: 0xe9e4dc, slab: 0xcfc9c0, roof: 0x9b8f84, window: 0x8ec5ff, door: 0xa1724a, space: 0x7e57c2, transport: 0x777777, other: 0xdedad4 };
 
@@ -443,13 +615,22 @@ function resizeViewer() {
   viewer.renderer.setSize(w, h); viewer.camera.aspect = w / h; viewer.camera.updateProjectionMatrix();
 }
 
-function buildMeshes() {
+function buildMeshes(geometry = lastGeometry, placeOnMap = true) {
   initViewer();
-  if (viewer.group) { viewer.scene.remove(viewer.group); viewer.group.traverse((o) => o.geometry?.dispose()); }
+  onMap.group?.removeFromParent();
+  onMap.group = null;
+  if (viewer.group) {
+    viewer.scene.remove(viewer.group);
+    for (const mesh of viewer.meshes.values()) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+      mesh.userData.base.dispose();
+    }
+  }
   viewer.meshes.clear();
   viewer.group = new THREE.Group();
-  if (!lastGeometry) { onMap.group?.removeFromParent(); onMap.group = null; map.triggerRepaint(); return; }
-  const { raw, positions } = lastGeometry;
+  if (!geometry) { map.triggerRepaint(); return; }
+  const { raw, positions } = geometry;
   for (const el of raw.elements) {
     if (!el.len || el.kind === "storey" || el.kind === "site") continue;
     const g = new THREE.BufferGeometry();
@@ -468,8 +649,7 @@ function buildMeshes() {
   }
   viewer.scene.add(viewer.group);
   // Same geometry and materials (so highlights show on the map too).
-  if (onMap.group) onMap.group.removeFromParent();
-  onMap.group = viewer.group.clone();
+  if (placeOnMap) onMap.group = viewer.group.clone();
   map.triggerRepaint();
 }
 
@@ -484,7 +664,7 @@ function fitViewer() {
 }
 
 function highlight(ids) {
-  const on = new Set(ids);
+  const on = new Set(ids.filter(id => viewer.meshes.has(id)));
   for (const [id, m] of viewer.meshes) {
     const base = m.userData.base;
     m.material.color.copy(on.has(id) ? new THREE.Color(0xd32f2f) : base.color);
@@ -504,9 +684,16 @@ function highlight(ids) {
 
 let currentView = "map";
 function show(view) {
+  if (view === "3d" && !lastGeometry && archivedView === null) view = "map";
+  const wasModel = currentView === "3d";
   currentView = view;
   const model = view === "3d", tilted = view === "map3d";
   $("#map").hidden = model; $("#viewer").hidden = !model;
+  $("#map-search").hidden = model;
+  $("#map-dock").hidden = model;
+  if (model) hideRotationBadge();
+  if (wasModel !== model) showPlacementStatus();
+  if (model) setMapSearch(false);
   for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.view === view));
   if (model) { initViewer(); resizeViewer(); $("#map-legend").hidden = true; return; }
   map.resize();
@@ -529,32 +716,109 @@ function show(view) {
 }
 for (const b of document.querySelectorAll(".seg button")) b.addEventListener("click", () => show(b.dataset.view));
 
+const history = createRevisionHistory({
+  layout: $("#layout"), review: $("#revision-review"), warning: $("#storage-warning"),
+  language: () => lang, toast, highlight,
+  preview(geometry) {
+    archivedView ??= currentView;
+    syncModelTools();
+    setChatOpen(false);
+    $("#chat-toggle").disabled = true;
+    $(".stage .seg").hidden = true;
+    $(".archive-view-label").hidden = false;
+    buildMeshes(geometry, false);
+    show("3d");
+    fitViewer();
+  },
+  restore() {
+    const view = archivedView;
+    archivedView = null;
+    syncModelTools();
+    $("#chat-toggle").disabled = false;
+    $(".stage .seg").hidden = false;
+    $(".archive-view-label").hidden = true;
+    buildMeshes();
+    show(view || "map");
+    fitViewer();
+    highlight(currentHighlight);
+  },
+});
+
 // ---------------------------------------------------------- apply view ----
 let lastTab = "";
+let lastPanel = "";
+let lastNavigation = "";
+let lastReportSequence = 0;
+let renderedLanguage = "";
 const userDetailsState = new Map();
-const keptDetails = new Map(); // site-tab groups the user opened or closed, by plan and topic
+const keptDetails = new Map(); // site and results groups the user opened or closed
 async function apply(v) {
-  // Keep the pane's scroll position and explicit <details> toggles across re-renders of the same tab.
-  const old = $("#panel .pane"); const scroll = old && v.tab === lastTab ? old.scrollTop : 0;
-  $("#panel").innerHTML = v.panel;
-  const pane = $("#panel .pane");
-  if (pane) {
-    if (v.tab === "model") {
-      for (const d of pane.querySelectorAll("details.card")) {
-        const key = d.id || d.querySelector("summary h3")?.textContent?.trim();
-        if (key && userDetailsState.has(key)) d.open = userDetailsState.get(key);
-      }
-    }
-    for (const d of pane.querySelectorAll("details[data-keep]")) {
-      if (keptDetails.has(d.dataset.keep)) d.open = keptDetails.get(d.dataset.keep);
-    }
-    pane.scrollTop = scroll;
+  const refreshReview = renderedLanguage !== v.lang || !!v.reportSequence;
+  renderedLanguage = v.lang;
+  if (v.reportSequence > lastReportSequence) {
+    lastReportSequence = v.reportSequence;
+    if (v.report) history.update(v.report);
   }
+  $("#layout").classList.toggle("checks-layout", v.tab === "results");
+  if (lastNavigation !== v.navigation) {
+    lastNavigation = v.navigation;
+    const navigation = $("#workspace-nav");
+    const focused = navigation.contains(document.activeElement) ? document.activeElement.dataset.value : null;
+    navigation.innerHTML = v.navigation;
+    if (focused) navigation.querySelector(`[data-value="${focused}"]`)?.focus({ preventScroll: true });
+  }
+  // Keep the pane's scroll position and explicit <details> toggles across re-renders of the same tab.
+  const panelChanged = lastPanel !== v.panel;
+  if (panelChanged) {
+    lastPanel = v.panel;
+    const panel = $("#panel");
+    const old = panel.querySelector(".pane");
+    const scroll = old && v.tab === lastTab ? old.scrollTop : 0;
+    const focused = document.activeElement;
+    const action = panel.contains(focused) ? focused.dataset?.action : null;
+    panel.innerHTML = v.panel;
+    const pane = panel.querySelector(".pane");
+    if (pane) {
+      if (v.tab === "model") {
+        for (const d of pane.querySelectorAll("details.card")) {
+          const key = d.id || d.querySelector("summary h3")?.textContent?.trim();
+          if (key && userDetailsState.has(key)) d.open = userDetailsState.get(key);
+        }
+      }
+      for (const d of pane.querySelectorAll("details[data-keep]")) {
+        if (keptDetails.has(d.dataset.keep)) d.open = keptDetails.get(d.dataset.keep);
+      }
+      pane.scrollTop = scroll;
+    }
+    if (action) {
+      const replacement = [...panel.querySelectorAll("[data-action]")].find(el =>
+        el.dataset.action === action && el.dataset.value === focused.dataset.value && el.dataset.id === focused.dataset.id);
+      replacement?.focus({ preventScroll: true });
+    }
+  }
+  updatePlacementStatus(v.map.placementStatus);
+  if (panelChanged || refreshReview) history.render(refreshReview);
   lastTab = v.tab;
   const chat = $("#chat"); chat.innerHTML = v.chat;
   $("#chat-empty").hidden = chat.children.length > 0;
   chat.scrollTop = chat.scrollHeight;
   if (v.error) toast(v.error);
+
+  if (v.model) {
+    currentHighlight = v.model.highlight || [];
+    if (v.model.clear) {
+      lastGeometry = null;
+      userDetailsState.clear();
+      syncModelTools();
+    }
+    if (!archivedView) {
+      if (v.model.clear || v.model.rebuild) { userDetailsState.clear(); buildMeshes(); }
+      if (v.model.fit) fitViewer();
+      if (viewer.renderer) highlight(currentHighlight);
+    }
+  }
+  // Go asks for "map" when a plan result is picked; a tilted map is a map too.
+  if (!archivedView && v.focus && !(v.focus === "map" && currentView === "map3d")) show(v.focus);
 
   await mapReady;
   map.getSource("plans").setData(v.map.plans);
@@ -570,18 +834,39 @@ async function apply(v) {
   if (v.map.pin) pin.setLngLat(v.map.pin).addTo(map); else pin.remove();
   if (v.map.flyTo) map.flyTo({ center: [v.map.flyTo[0], v.map.flyTo[1]], zoom: v.map.flyTo[2] });
 
-  if (v.model) {
-    if (v.model.clear) { lastGeometry = null; userDetailsState.clear(); buildMeshes(); }
-    if (v.model.rebuild) { userDetailsState.clear(); buildMeshes(); }
-    if (v.model.fit) fitViewer();
-    if (viewer.renderer) highlight(v.model.highlight || []);
-  }
-  // Go asks for "map" when a plan result is picked; a tilted map is a map too.
-  if (v.focus && !(v.focus === "map" && currentView === "map3d")) show(v.focus);
 }
 
 // ------------------------------------------------------- panel events ----
-function openImportDialog() { $("#import-dialog").showModal(); }
+function openImportDialog() {
+  if (modelBusy || archivedView !== null) return;
+  const heading = $("#import-dialog-title");
+  heading.dataset.i18n = lastGeometry ? "uploadRevision" : "upload";
+  heading.textContent = L(heading.dataset.i18n);
+  $("#import-dialog").showModal();
+}
+$("#workspace-nav").addEventListener("click", (e) => {
+  const tab = e.target.closest('[data-action="tab"]')?.dataset.value;
+  if (!tab) return;
+  if (history.isOpen) history.close(false);
+  if (tab === "site" && currentView === "3d") show("map");
+  call("action", "tab", tab, "");
+});
+
+const historyMenu = $("#history-tools");
+historyMenu.addEventListener("click", async (e) => {
+  const mode = e.target.closest("[data-review]")?.dataset.review;
+  if (!mode) return;
+  historyMenu.open = false;
+  historyMenu.querySelector("summary").focus();
+  if (await call("action", "tab", "results", "")) history.open(mode);
+});
+historyMenu.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && historyMenu.open) {
+    e.preventDefault();
+    historyMenu.open = false;
+    historyMenu.querySelector("summary").focus();
+  }
+});
 $("#panel").addEventListener("toggle", (e) => {
   const d = e.target;
   if (lastTab === "model" && d.tagName === "DETAILS" && d.classList.contains("card")) {
@@ -590,7 +875,22 @@ $("#panel").addEventListener("toggle", (e) => {
   }
 }, true);
 $("#panel").addEventListener("click", (e) => {
-  // Remember a site-tab group the user opens or closes (clicks only: rendering
+  const card = e.target.closest("button.check-count");
+  if (card) {
+    const section = document.getElementById(card.getAttribute("aria-controls"));
+    if (!section) return;
+    if (history.isOpen) history.close(false);
+    for (const empty of $("#panel").querySelectorAll("[data-empty-checks]")) empty.hidden = empty !== section;
+    if (section instanceof HTMLDetailsElement) {
+      section.open = true;
+      keptDetails.set(section.dataset.keep, true);
+    }
+    const heading = section.querySelector("summary, h3");
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: "start" });
+    return;
+  }
+  // Remember a group the user opens or closes (clicks only: rendering
   // an open <details> fires "toggle" too). Enter/Space on a summary is a click.
   const sum = e.target.closest("summary");
   if (sum && sum.parentElement.dataset.keep) keptDetails.set(sum.parentElement.dataset.keep, !sum.parentElement.open);
@@ -601,10 +901,7 @@ $("#panel").addEventListener("click", (e) => {
   }
   const t = e.target.closest("button[data-action]");
   if (!t) return;
-  const a = t.dataset.action;
-  if (a === "import") return openImportDialog();
-  if (a === "sample") return loadSample();
-  call("action", a, t.dataset.value ?? "", t.dataset.id ?? "");
+  call("action", t.dataset.action, t.dataset.value ?? "", t.dataset.id ?? "");
 });
 $("#panel").addEventListener("change", (e) => {
   const t = e.target;
@@ -612,23 +909,44 @@ $("#panel").addEventListener("change", (e) => {
   const value = t.type === "checkbox" ? String(t.checked) : t.value;
   call("action", t.dataset.action, value, t.dataset.id ?? "");
 });
-let liveBusy = false;
-$("#panel").addEventListener("input", async (e) => {
-  const t = e.target;
-  if (!t.hasAttribute?.("data-live") || liveBusy) return;
-  liveBusy = true;
-  const out = t.parentElement.querySelector("output"); if (out) out.textContent = t.value + "°";
-  // Update map only; keep the slider element alive while dragging.
-  try {
-    const v = JSON.parse(await archreg.action(t.dataset.action, t.value, ""));
-    await mapReady; map.getSource("footprint").setData(v.map.footprint); lastFootprint = v.map.footprint; applyPlace(v.map.place || null);
-  } finally { liveBusy = false; }
+$("#panel").addEventListener("submit", async (e) => {
+  const form = e.target;
+  if (!form.dataset.checkInput) return;
+  e.preventDefault();
+  const action = e.submitter?.value === "reset" ? "reset-input" : "correct-input";
+  const view = await call("action", action, form.elements.namedItem("value").value, form.dataset.checkInput);
+  if (view?.report) {
+    const updated = $("#panel .issue.open .row") || $("#check-title");
+    updated?.focus({ preventScroll: true });
+    updated?.scrollIntoView({ block: "nearest" });
+  }
 });
 
 // ------------------------------------------------------ search + suggest ----
 // Go does the geocoding (engine/app/search.go); this only draws the list.
 const search = { form: $("#search"), input: $("#search input"), list: $("#suggest"),
   places: [], active: -1, seq: 0, timer: null };
+const searchToggle = $("#search-toggle");
+
+function setMapSearch(open, focus = false) {
+  search.form.hidden = !open;
+  searchToggle.setAttribute("aria-expanded", String(open));
+  if (open) {
+    search.input.focus();
+    return;
+  }
+  clearTimeout(search.timer);
+  search.seq++;
+  setBusy(false);
+  closeSuggest();
+  if (focus) searchToggle.focus({ preventScroll: true });
+}
+
+searchToggle.addEventListener("click", () => setMapSearch(search.form.hidden, true));
+document.addEventListener("pointerdown", (e) => {
+  if (!search.form.hidden && !$("#map-search").contains(e.target)) setMapSearch(false);
+  if (historyMenu.open && !historyMenu.contains(e.target)) historyMenu.open = false;
+});
 
 function setBusy(on) { search.form.classList.toggle("busy", on); search.input.setAttribute("aria-busy", on); }
 
@@ -667,8 +985,8 @@ function setActive(i) {
 async function choose(p) {
   closeSuggest();
   search.input.value = p.detail && p.kind !== "coordinate" ? `${p.label}, ${p.detail}` : p.label;
-  search.input.blur();
-  await call("goTo", p.lon, p.lat, p.zoom, search.input.value);
+  const view = await call("goTo", p.lon, p.lat, p.zoom, search.input.value);
+  if (view?.map.pin && !view.error) setMapSearch(false, document.activeElement === search.input);
 }
 
 search.input.addEventListener("input", () => {
@@ -692,7 +1010,16 @@ search.input.addEventListener("input", () => {
 search.input.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown") { e.preventDefault(); if (search.list.hidden) search.input.dispatchEvent(new Event("input")); else setActive(search.active + 1); }
   else if (e.key === "ArrowUp") { e.preventDefault(); setActive(search.active - 1); }
-  else if (e.key === "Escape") { if (!search.list.hidden) { e.preventDefault(); closeSuggest(); } }
+  else if (e.key === "Escape") {
+    e.preventDefault();
+    if (!search.list.hidden) {
+      search.seq++;
+      setBusy(false);
+      closeSuggest();
+    } else {
+      setMapSearch(false, true);
+    }
+  }
 });
 
 // mousedown, not click: picking must happen before the input's blur closes the list.
@@ -715,7 +1042,8 @@ search.form.addEventListener("submit", async (e) => {
   closeSuggest(); setBusy(true);
   try {
     const c = map.getCenter();
-    await call("search", q, c.lng, c.lat);
+    const view = await call("search", q, c.lng, c.lat);
+    if (view?.map.pin && !view.error) setMapSearch(false, document.activeElement === search.input);
   } finally { setBusy(false); }
 });
 // The AI chat lives in a collapsible right panel so the stage uses full
@@ -962,7 +1290,23 @@ $("#chat-fold").addEventListener("click", () => {
   setChatOpen(false);
   $("#chat-toggle").focus();
 });
-$("#import").addEventListener("click", openImportDialog);
+$("#upload-model").addEventListener("click", openImportDialog);
+$("#remove-model").addEventListener("click", async () => {
+  if (modelBusy || !lastGeometry || archivedView !== null) return;
+  if (!window.confirm(L("confirmRemove", lastGeometry.raw.fileName || L("sampleName")))) return;
+  setModelBusy(true);
+  let cleared = false;
+  try {
+    await placementUpdates;
+    if (await history.discardCurrent()) {
+      hideToast();
+      cleared = !!await call("action", "clear-model", "", "");
+    } else {
+      toast(L("removeFailed"));
+    }
+  } finally { setModelBusy(false); }
+  $(cleared ? "#upload-model" : "#remove-model").focus({ preventScroll: true });
+});
 $("#import-choose").addEventListener("click", () => { $("#import-dialog").close(); $("#file").click(); });
 $("#import-sample").addEventListener("click", async () => { $("#import-dialog").close(); await loadSample(); });
 $("#import-cancel").addEventListener("click", () => $("#import-dialog").close());
@@ -973,19 +1317,44 @@ $("#file").addEventListener("change", async (e) => {
 });
 
 // ------------------------------------------------------------ loaders ----
-async function loadModel(raw, positions) {
+async function loadModel(raw, positions, savedState) {
+  await placementUpdates;
+  const buffer = new Uint8Array(positions.buffer, positions.byteOffset, positions.byteLength);
+  const view = JSON.parse(await archreg.loadModel(JSON.stringify(raw), buffer, savedState ? JSON.stringify(savedState) : ""));
+  if (!view.model?.rebuild || !view.report) {
+    if (view.error) toast(view.error);
+    return false;
+  }
+  if (history.isOpen) history.close(false);
+  hideToast();
   lastGeometry = { raw, positions };
-  await call("loadModel", JSON.stringify(raw), new Uint8Array(positions.buffer, positions.byteOffset, positions.byteLength));
+  syncModelTools();
+  if (!savedState) history.add(view.report, lastGeometry, L("sampleName"));
+  const rendering = apply(view);
+  if (savedState) show("3d");
+  else {
+    if (currentView !== "map3d") show("map");
+    $("#model-title")?.focus({ preventScroll: true });
+  }
+  await rendering;
+  return true;
 }
 
 async function loadSample() {
-  const s = archreg.sample();
-  const u8 = s.positions;
-  const positions = new Float32Array(u8.buffer, u8.byteOffset, u8.byteLength / 4);
-  await loadModel(JSON.parse(s.raw), positions);
+  if (modelBusy) return;
+  setModelBusy(true);
+  try {
+    const { raw, positions: bytes } = archreg.sample();
+    const positions = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+    await loadModel(JSON.parse(raw), positions);
+  } catch (error) {
+    toast(L("cantRead", L("sampleName"), error.message || error));
+  } finally { setModelBusy(false); }
 }
 
 async function loadFile(file) {
+  if (modelBusy) return;
+  setModelBusy(true);
   const ext = file.name.toLowerCase().split(".").pop();
   loading(true, L("reading", file.name));
   try {
@@ -998,6 +1367,7 @@ async function loadFile(file) {
     toast(L("cantRead", file.name, e.message || e));
   } finally {
     loading(false);
+    setModelBusy(false);
   }
 }
 
@@ -1024,13 +1394,15 @@ async function readIFC(buf) {
       [W.IFCSPACE, "space"], [W.IFCWINDOW, "window"], [W.IFCDOOR, "door"], [W.IFCROOF, "roof"],
       [W.IFCSLAB, "slab"], [W.IFCWALL, "wall"], [W.IFCWALLSTANDARDCASE, "wall"], [W.IFCCURTAINWALL, "wall"],
       [W.IFCTRANSPORTELEMENT, "transport"], [W.IFCSITE, "site"], [W.IFCGEOGRAPHICELEMENT, "site"],
-    ]);
+      [W.IFCCOLUMN, "other"], [W.IFCBEAM, "other"], [W.IFCSTAIR, "other"], [W.IFCSTAIRFLIGHT, "other"],
+    ].filter(([type]) => type != null));
     const val = (x) => (x && typeof x === "object" && "value" in x ? x.value : x);
 
     // Storey containment.
-    const storeyOf = new Map();
+    const parents = new Map();
     const storeys = [];
-    for (const sid of api.GetLineIDsWithType(id, W.IFCBUILDINGSTOREY)) {
+    const storeyIDs = new Set(api.GetLineIDsWithType(id, W.IFCBUILDINGSTOREY));
+    for (const sid of storeyIDs) {
       const s = api.GetLine(id, sid);
       storeys.push({ id: "#" + sid, kind: "storey", name: val(s.Name) || "", attrs: { Elevation: val(s.Elevation) }, off: 0, len: 0 });
     }
@@ -1041,11 +1413,19 @@ async function readIFC(buf) {
         const r = api.GetLine(id, rid);
         const parent = val(r.RelatingStructure) ?? val(r.RelatingObject);
         for (const c of r.RelatedElements ?? r.RelatedObjects ?? []) {
-          if (roofs.has(parent)) { roofParts.add(val(c)); if (storeyOf.has(parent)) storeyOf.set(val(c), storeyOf.get(parent)); continue; }
-          storeyOf.set(val(c), "#" + parent);
+          if (roofs.has(parent)) roofParts.add(val(c));
+          if (!parents.has(val(c))) parents.set(val(c), parent);
         }
       }
     }
+    const storeyOf = (eid) => {
+      const visited = new Set();
+      for (let parent = parents.get(eid); parent != null && !visited.has(parent); parent = parents.get(parent)) {
+        if (storeyIDs.has(parent)) return "#" + parent;
+        visited.add(parent);
+      }
+      return "";
+    };
 
     // Geometry → triangle soup, three.js Y-up → our Z-up.
     const soup = new Soup();
@@ -1076,29 +1456,53 @@ async function readIFC(buf) {
 
     // Elements with attributes and property sets.
     const elements = [...storeys];
-    const wantProps = new Set(["space", "window", "door", "storey"]);
-    for (const [eid, range] of byId) {
+    const wantProps = new Set(["space", "window", "door"]);
+    const readAttrs = async (eid, attrs) => {
+      try {
+        for (const ps of await api.properties.getPropertySets(id, eid, true)) {
+          for (const p of ps.HasProperties ?? ps.Quantities ?? []) {
+            const name = val(p.Name);
+            const value = val(p.NominalValue) ?? val(p.AreaValue) ?? val(p.LengthValue) ?? val(p.VolumeValue);
+            if (name && attrs[name] == null && ["string", "boolean", "number"].includes(typeof value)) attrs[name] = value;
+          }
+        }
+      } catch { /* property sets are optional */ }
+    };
+    const elementIDs = new Set(byId.keys());
+    for (const [type, kind] of kindOf) {
+      if (kind === "site") continue;
+      for (const eid of api.GetLineIDsWithType(id, type)) elementIDs.add(eid);
+    }
+    for (const eid of elementIDs) {
+      const range = byId.get(eid) || { off: 0, len: 0 };
       const line = api.GetLine(id, eid);
       const typeCode = api.GetLineType(id, eid);
       const kind = roofParts.has(eid) ? "roof" : kindOf.get(typeCode) || "other";
-      const attrs = {};
+      const attrs = Object.create(null);
       for (const k of ["OverallWidth", "OverallHeight", "Elevation"]) if (val(line[k]) != null) attrs[k] = val(line[k]);
-      if (wantProps.has(kind)) {
-        try {
-          for (const ps of await api.properties.getPropertySets(id, eid, true)) {
-            for (const p of ps.HasProperties ?? ps.Quantities ?? []) {
-              const name = val(p.Name); if (!name) continue;
-              const value = val(p.NominalValue) ?? val(p.AreaValue) ?? val(p.LengthValue) ?? val(p.VolumeValue);
-              if (value != null && attrs[name] == null) attrs[name] = value;
-            }
-          }
-        } catch { /* property sets are optional */ }
-      }
+      if (wantProps.has(kind)) await readAttrs(eid, attrs);
       elements.push({
         id: "#" + eid, kind, ifcType: api.GetNameFromTypeCode(typeCode),
         name: val(line.Name) || "", longName: val(line.LongName) || "", objectType: val(line.ObjectType) || "",
-        predefined: val(line.PredefinedType) || "", storey: storeyOf.get(eid) || "", attrs, off: range.off, len: range.len,
+        predefined: val(line.PredefinedType) || val(line.OperationType) || "", storey: storeyOf(eid), tag: val(line.Tag) || "",
+        description: val(line.Description) || "", attrs, off: range.off, len: range.len,
       });
+    }
+    let buildingName = "";
+    const buildingFacts = {};
+    const buildingIDs = [...api.GetLineIDsWithType(id, W.IFCBUILDING)];
+    if (buildingIDs.length === 1) {
+      const [bid] = buildingIDs;
+      const building = api.GetLine(id, bid);
+      buildingName = val(building.LongName) || val(building.Name) || "";
+      const attrs = Object.create(null);
+      await readAttrs(bid, attrs);
+      for (const [source, target] of [
+        ["BuildingUse", "use"], ["Apartments", "apartments"], ["BikeParking", "bikeParking"],
+        ["CarParking", "carParking"], ["ChargingPoints", "chargingPoints"], ["Elevators", "elevators"],
+      ]) {
+        if (attrs[source] != null) buildingFacts[target] = attrs[source];
+      }
     }
     // Storey gross floor areas (quantity sets).
     for (const s of storeys) {
@@ -1127,7 +1531,7 @@ async function readIFC(buf) {
         crs: val(m.TargetCRS?.Name) || "",
       };
     }
-    return { raw: { source: "ifc", unitScale, geomScale: 1, elements, mapConversion }, positions: soup.build() };
+    return { raw: { source: "ifc", unitScale, geomScale: 1, elements, mapConversion, buildingName, buildingFacts }, positions: soup.build() };
   } finally {
     api.CloseModel(id);
   }
@@ -1175,8 +1579,7 @@ async function read3dm(buf) {
     } catch { /* fall back to the bounding box */ }
     if (!meshed) {
       const bb = g.getBoundingBox?.();
-      if (!bb || !bb.isValid) continue;
-      box(bb);
+      if (bb && bb.isValid) box(bb);
     }
     elements.push({ id: a.id || "obj" + i, kind: "other", name: a.name || "", layer, off, len: soup.begin() - off });
   }
@@ -1188,10 +1591,25 @@ async function read3dm(buf) {
 loading(true, L("starting"));
 try {
   await startGo();
-  await call("init", lang);
+  const initial = await call("init", lang);
+  if (!initial) throw new Error(L("initializationFailed"));
+  appReady = true;
+  if (initial.lang !== lang) await call("action", "lang", lang, "");
+  const saved = await history.init();
+  if (saved?.record) {
+    try {
+      if (!await loadModel(saved.geometry.raw, saved.geometry.positions, saved.record.report.state)) history.resumeFailed();
+    } catch (error) {
+      console.error(error);
+      history.resumeFailed();
+    }
+  } else if (saved?.emptyState) await call("restoreWorkspace", JSON.stringify(saved.emptyState));
+  history.render();
   const b = map.getBounds();
   await mapReady;
   call("viewport", b.getWest(), b.getSouth(), b.getEast(), b.getNorth(), map.getZoom());
+  searchToggle.disabled = false;
+  setModelBusy(false);
 } catch (e) {
   console.error(e);
   toast(L("cantStart", e.message || e));

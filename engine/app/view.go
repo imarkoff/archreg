@@ -18,29 +18,38 @@ import (
 
 // View is everything the JS side needs to update the page.
 type View struct {
-	Panel string   `json:"panel"`
-	Chat  string   `json:"chat"`
-	Tab   string   `json:"tab"`
-	Map   MapView  `json:"map"`
-	Model *Model3D `json:"model,omitempty"`
-	Focus string   `json:"focus,omitempty"` // "map" or "3d"
-	Error string   `json:"error,omitempty"`
-	Lang  string   `json:"lang"` // "en" or "sv"
+	Panel          string          `json:"panel"`
+	Navigation     string          `json:"navigation"`
+	Chat           string          `json:"chat"`
+	Tab            string          `json:"tab"`
+	Map            MapView         `json:"map"`
+	Model          *Model3D        `json:"model,omitempty"`
+	Focus          string          `json:"focus,omitempty"` // "map" or "3d"
+	Error          string          `json:"error,omitempty"`
+	Lang           string          `json:"lang"` // "en" or "sv"
+	Report         *RevisionReport `json:"report,omitempty"`
+	ReportSequence uint64          `json:"reportSequence,omitempty"`
 }
 
 // MapView holds GeoJSON for the map layers.
 type MapView struct {
-	Pin       []float64      `json:"pin,omitempty"`
-	Plans     map[string]any `json:"plans"`
-	Regs      map[string]any `json:"regs"`
-	Footprint map[string]any `json:"footprint"`
-	FlyTo     []float64      `json:"flyTo,omitempty"`
+	Pin             []float64        `json:"pin,omitempty"`
+	Plans           map[string]any   `json:"plans"`
+	Regs            map[string]any   `json:"regs"`
+	Footprint       map[string]any   `json:"footprint"`
+	PlacementStatus *PlacementStatus `json:"placementStatus,omitempty"`
+	FlyTo           []float64        `json:"flyTo,omitempty"`
 	// Envelope: the selected plan's height limits as volumes (GeoJSON with
 	// a "height" property, metres above ground) for the 3D map.
 	Envelope     map[string]any `json:"envelope"`
 	EnvelopeNote string         `json:"envelopeNote,omitempty"`
 	// Place puts the 3D model on the map; nil when it isn't placed.
 	Place *ModelPlace `json:"place,omitempty"`
+}
+
+type PlacementStatus struct {
+	State string `json:"state"`
+	Label string `json:"label"`
 }
 
 // ModelPlace maps raw loader positions to the map:
@@ -82,6 +91,14 @@ func fc(features []map[string]any) map[string]any {
 // view renders the current state. Caller holds the lock.
 func (a *App) view() *View {
 	v := &View{Tab: a.Tab, Error: a.lastError, Lang: string(a.Lang)}
+	if a.reportDirty {
+		a.reportDirty = false
+		a.reportSeq++
+		v.ReportSequence = a.reportSeq
+		if a.Output != nil {
+			v.Report = a.revisionReport()
+		}
+	}
 
 	// Map.
 	if a.Pin != nil {
@@ -118,6 +135,7 @@ func (a *App) view() *View {
 	v.Map.Regs = fc(rf)
 	var ff []map[string]any
 	if a.Building != nil && a.Placement != nil {
+		v.Map.PlacementStatus = a.placementStatus()
 		ring := a.Building.PlacedFootprint(*a.Placement)
 		var coords [][2]float64
 		for _, p := range append(ring, ring[0]) {
@@ -130,7 +148,7 @@ func (a *App) view() *View {
 		}
 		ff = append(ff, map[string]any{"type": "Feature",
 			"geometry":   map[string]any{"type": "Polygon", "coordinates": [][][2]float64{coords}},
-			"properties": map[string]any{"highlight": highlight, "state": a.placementState()}})
+			"properties": map[string]any{"highlight": highlight, "state": v.Map.PlacementStatus.State}})
 	}
 	v.Map.Footprint = fc(ff)
 
@@ -193,10 +211,15 @@ func (a *App) view() *View {
 	if !ok {
 		a.Lang, tmpl = i18n.EN, tmpls[i18n.EN]
 	}
-	if err := tmpl.ExecuteTemplate(&buf, "panel", a.panelData()); err != nil {
+	data := a.panelData()
+	if err := tmpl.ExecuteTemplate(&buf, "panel", data); err != nil {
 		v.Panel = "<p class=error>Template error: " + template.HTMLEscapeString(err.Error()) + "</p>"
 	} else {
 		v.Panel = buf.String()
+	}
+	buf.Reset()
+	if err := tmpl.ExecuteTemplate(&buf, "navigation", data); err == nil {
+		v.Navigation = buf.String()
 	}
 	buf.Reset()
 	tmpl.ExecuteTemplate(&buf, "chat", a.Chat)
@@ -214,9 +237,19 @@ func (a *App) placementState() string {
 		return "unsure"
 	}
 	state := "ok"
+	hasBoundary := false
 	for _, r := range a.Output.Results {
 		switch r.RuleID {
-		case "dp.withinPlan", "dp.prickmark", "dp.korsmark", "dp.avstand":
+		case "dp.withinPlan":
+			hasBoundary = true
+			// A manual boundary result means the model footprint crosses the
+			// selected plan. Flag the placement without changing the report.
+			if r.Status == rules.Manual {
+				return "conflict"
+			}
+		case "dp.noRegulations":
+			state = "unsure"
+		case "dp.prickmark", "dp.korsmark", "dp.avstand":
 		default:
 			continue
 		}
@@ -233,10 +266,22 @@ func (a *App) placementState() string {
 			state = "unsure"
 		}
 	}
-	if len(a.Plans) == 0 {
+	if !hasBoundary {
 		return "unsure"
 	}
 	return state
+}
+
+func (a *App) placementStatus() *PlacementStatus {
+	state := a.placementState()
+	label := a.Lang.T("Placement needs review")
+	switch state {
+	case "ok":
+		label = a.Lang.T("Placement checks clear")
+	case "conflict":
+		label = a.Lang.T("Placement conflict")
+	}
+	return &PlacementStatus{State: state, Label: label}
 }
 
 func (a *App) selectedResult() *rules.Result {
@@ -332,37 +377,29 @@ func (a *App) regGroups(p *rules.Plan) []regGroup {
 }
 
 type panelData struct {
-	Tab         string
-	Index       *plans.Index
-	IdxErr      error
-	Pin         *Pin
-	Plans       []*rules.Plan
-	PlanIdx     int
-	Plan        *rules.Plan
-	RegGroups   []regGroup
-	Placed      bool // a model is placed, so rows can be marked as touching it
-	ByDate      string
-	B           *ingest.Building
-	Place       *ingest.Placement
-	PlaceSW     string
-	FootArea    float64
-	P           Project
-	Out         *rules.Output
-	Sections    []issueSection
-	FailCount   int // rows (not results) that must be fixed
-	NeedsInfo   bool
-	ProjectOpen bool
-	Counts      map[rules.Status]int
-	RoomTypes   []string
-	LayerKinds  map[string]string
-	Uses        [][2]string
-	Busy        string
+	Tab       string
+	Index     *plans.Index
+	IdxErr    error
+	Pin       *Pin
+	Plans     []*rules.Plan
+	PlanIdx   int
+	Plan      *rules.Plan
+	RegGroups []regGroup
+	Placed    bool // a model is placed, so rows can be marked as touching it
+	ByDate    string
+	B         *ingest.Building
+	Place     *ingest.Placement
+	FootArea  float64
+	Inventory *modelInventory
+	Out       *rules.Output
+	Sections  []issueSection
+	FailCount int // rows (not results) that must be fixed
+	Busy      string
 }
 
 func (a *App) panelData() panelData {
 	d := panelData{Tab: a.Tab, Index: a.index, IdxErr: a.idxErr, Pin: a.Pin, Plans: a.Plans, PlanIdx: a.PlanIdx,
-		B: a.Building, Place: a.Placement, P: a.Project, Out: a.Output, RoomTypes: ingest.RoomTypes, LayerKinds: a.layerKinds,
-		Uses: [][2]string{{"house", a.Lang.T("One- or two-family house (en-/tvåbostadshus)")}, {"apartments", a.Lang.T("Apartment building (flerbostadshus)")}, {"nonResidential", a.Lang.T("Non-residential (lokalbyggnad)")}}}
+		B: a.Building, Place: a.Placement, Out: a.Output}
 	if p := a.plan(); p != nil {
 		d.Plan = p
 		d.RegGroups = a.regGroups(p)
@@ -374,26 +411,17 @@ func (a *App) panelData() panelData {
 	if a.Building != nil {
 		d.FootArea = math.Round(geo.Area(a.Building.Footprint)*10) / 10
 	}
-	if a.Placement != nil {
-		d.PlaceSW = fmt.Sprintf("E %.1f, N %.1f (SWEREF 99 TM)", a.Placement.E, a.Placement.N)
+	if a.Tab == "model" {
+		d.Inventory = a.modelInventory()
 	}
 	if a.Output != nil {
-		d.Counts = a.Output.Summary
 		d.Sections = a.issues()
 		for _, sec := range d.Sections {
-			switch sec.Status {
-			case rules.Fail:
+			if sec.Status == rules.Fail {
 				d.FailCount = len(sec.Issues)
-			case rules.Missing:
-				for _, is := range sec.Issues {
-					if strings.HasPrefix(is.R.RuleID, "bfs") || missingHint(is.R, a.Lang) == a.Lang.T("Add it in Model › Project details") {
-						d.NeedsInfo = true
-					}
-				}
 			}
 		}
 	}
-	d.ProjectOpen = d.NeedsInfo || a.Project.Apartments == nil || a.Project.BikeParking == nil || a.Project.CarParking == nil || a.Project.ChargingPoints == nil || a.Project.Elevators == nil || a.Project.BaseElevation == nil || a.Project.PropertyArea == nil
 	return d
 }
 
